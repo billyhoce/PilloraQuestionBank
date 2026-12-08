@@ -6,7 +6,8 @@ Admins review and correct every suggestion before it is saved.
 
 **Code:** `app/ai/`, `app/routes/ingest.py`, `app/services/question_parts.py`,
 `app/services/ingest_jobs.py`, `app/worker/edges.py`, `app/pdf/image_processing.py`,
-`frontend/src/features/import/TopicReview.jsx`, `frontend/src/components/PartsEditor.jsx`,
+`frontend/src/features/import/TopicReview.jsx`, `frontend/src/features/import/TopicStep.jsx`,
+`app/services/topic_draft.py`, `frontend/src/components/PartsEditor.jsx`,
 `frontend/src/features/import/topicUtils.js`, `frontend/src/features/import/TopicCombobox.jsx`,
 `frontend/src/hooks/useTopicList.js`, `frontend/src/features/papers/`
 **Related:** [DATA_MODEL.md](../DATA_MODEL.md), [auto-import.md](./auto-import.md),
@@ -21,18 +22,25 @@ Each part has a label, its own marks and its own topics/subtopics. A question's 
 
 ```mermaid
 flowchart LR
-  A[Paper confirmed] --> B[Browser queues one AI call per question]
+  A[Manual import: paper confirmed] --> B[Browser queues one AI call per question]
   B --> C[Claude: parts + topics + marks]
   C --> D[Admin edits in Parts editor]
   D --> E[Save whole paper]
   E --> F[(Parts replaced wholesale)]
+  G[Auto import: topic step, paper pending] --> H[Admin edits in Parts editor]
+  H -->|autosave per question| I[(Topic draft)]
+  I --> J[Confirm: paper + parts in one commit]
 ```
 
 ### When it runs
 
-- **After a paper is confirmed** (manual or auto import), the review step labels every question of
-  the paper. An answer-only paper is never confirmed as a paper, so it never reaches this step (its
-  answers attach to a question paper — see [qa-pairing.md](./qa-pairing.md)).
+- **Manual import:** after the paper is confirmed, the review step labels every question of the
+  paper.
+- **Auto import:** topic review is the paper's **topic step**, the last step before it is confirmed
+  ([auto-import.md](./auto-import.md#topic-step)); the paper is still pending. Each question starts
+  from the paper's **topic draft** on the server, or one blank part.
+- An answer-only paper is never confirmed as a paper, so it never reaches this step (its answers
+  attach to a question paper — see [qa-pairing.md](./qa-pairing.md)).
 - **Manage Papers:** "Re-run AI" on a single question; and when an admin changes a paper's subject or
   stream (after a confirm warning that this clears all topic labels), every question is re-labelled.
   A question whose re-label fails keeps its existing parts on screen.
@@ -70,9 +78,13 @@ flowchart LR
 
 ## Review and save
 
-- The review step shows each question's images beside a **Parts editor** pre-filled with the AI
-  suggestion, with per-question status (Labeling… / Suggested / error) and a **Re-run AI** / **Retry**
-  button. **Confirm & Save Topics** is disabled while any question is still labelling.
+- Manual import's review step shows each question's images beside a **Parts editor** pre-filled with
+  the AI suggestion, with per-question status (Labeling… / Suggested / error) and a **Re-run AI** /
+  **Retry** button. **Confirm & Save Topics** is disabled while any question is still labelling.
+- Auto import's topic step shows each question's question boxes, cropped from the review page
+  images, beside the same Parts editor. Every edit is saved to the topic draft (per question, 800 ms
+  after the last change) with a Saving… / Saved / Not saved indicator; **Confirm paper** saves what
+  is still waiting, then imports the paper with these parts in the same commit.
 - The Parts editor (shared by the import review step and the Manage Papers question editor), per part:
   label, marks, topic/subtopic chips with a picker. Admins can **add and delete parts**; deleting the
   last part leaves one blank part. There is no question-level marks field — a live **Total** shows
@@ -87,16 +99,18 @@ flowchart LR
     is added to that part. A duplicate name (case-insensitive) or a used number is refused with the
     server's message. The AI is not re-run; **Re-run AI** on a question sends the new list.
   - A chip whose topic/subtopic was deleted elsewhere turns **red** ("Deleted topic — remove or
-    replace"), and saving is blocked until it is removed.
+    replace"), and saving (or, in auto import, confirming) is blocked until it is removed.
 - Leaving the step:
   - Manual import: **Cancel import** deletes the just-confirmed paper and its pages; topics created
     from the picker meanwhile are kept.
-  - Auto-import review: **Skip topics** keeps the paper; topics can be set later in Manage Papers.
+  - Auto import: nothing is lost. The paper stays pending with its topic draft; opening it again
+    (refresh, review queue, shared link) returns to the topic step as it was left.
 
 ### Save rules
 
 - Saving replaces the paper's questions' parts **wholesale**, in on-screen order. The same write
-  path backs the import save and the Manage Papers question editor, so their rules are identical.
+  path backs the import save, auto import's confirm (from the topic draft) and the Manage Papers
+  question editor, so their rules are identical.
 - Every question must belong to the paper; every topic must belong to the paper's subject + stream;
   every subtopic must sit under its topic.
 - All questions are validated **before any is written** — one bad question rejects the save and

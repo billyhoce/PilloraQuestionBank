@@ -1,6 +1,7 @@
 import Spinner from '../../components/Spinner'
 import ErrorBanner from '../../components/ErrorBanner'
 import SchoolCombobox from './SchoolCombobox'
+import { isMetadataComplete } from './importMetadata'
 
 function SelectField({ label, value, onChange, options }) {
   return (
@@ -35,14 +36,7 @@ export default function MetadataSidebar({ metadata, onChange, refs, questionCoun
     return (e) => set(key, e.target.value ? Number(e.target.value) : null)
   }
 
-  const isComplete =
-    metadata.subject_id &&
-    metadata.stream_id &&
-    metadata.level_id &&
-    (metadata.school_id || metadata.new_school_name) &&
-    metadata.exam_type_id &&
-    metadata.year &&
-    metadata.paper_number
+  const isComplete = isMetadataComplete(metadata)
   // A school was read but matched none in the list: it counts as blank, and says why confirm waits.
   const unresolvedSchool = schoolCombobox && extractedSchool && !metadata.school_id && !metadata.new_school_name
     ? extractedSchool : null

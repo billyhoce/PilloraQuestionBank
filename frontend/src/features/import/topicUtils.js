@@ -61,6 +61,18 @@ export function partsToPayload(parts) {
   }))
 }
 
+/** The save endpoints' `parts` (`topic_assignments`, as a topic draft stores them) -> the editor
+ *  shape: one selection per subtopic, or the bare topic when it has none. Always at least one part. */
+export function partsFromPayload(parts) {
+  return partsFromApi((parts || []).map((p) => ({
+    label: p.label,
+    marks: p.marks,
+    selections: (p.topic_assignments || []).flatMap((a) => (a.subtopics?.length
+      ? a.subtopics.map((s) => ({ topic_id: a.topic_id, subtopic_id: s.subtopic_id }))
+      : [{ topic_id: a.topic_id, subtopic_id: null }])),
+  })))
+}
+
 /** Sum of the parts' marks, or null when no part carries any — matches the
  *  backend's SUM semantics so the editor total agrees with what gets saved. */
 export function partsTotalMarks(parts) {

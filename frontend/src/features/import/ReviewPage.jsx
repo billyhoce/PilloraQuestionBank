@@ -12,8 +12,8 @@ import { isAnswerOnly, metadataBody, needsPartner, pairingState } from './pairin
 import PaperEditor from './PaperEditor'
 import { groupJobs } from './queueGroups'
 import RectPreview from './RectPreview'
-import TopicReview from './TopicReview'
-import { emptyMetadata, mergeSuggested, useReferenceData } from './importMetadata'
+import TopicStep from './TopicStep'
+import { emptyMetadata, isMetadataComplete, mergeSuggested, useReferenceData } from './importMetadata'
 import useJobReview from './useJobReview'
 
 function paperTitle(paper, i) {
@@ -24,6 +24,24 @@ function paperTitle(paper, i) {
 const fileName = (link, jobId) => (link.job_id === jobId ? 'this file' : link.filename)
 
 const reviewUrl = (jobId, key) => `/admin/import/jobs/${jobId}/review${key ? `?paper=${encodeURIComponent(key)}` : ''}`
+
+// After a confirm of a linked pair: which answers came in, and which matched no question.
+function AnswersOutcome({ answersFrom, unmatched, jobId }) {
+  return (
+    <div role="status" className="text-sm bg-blue-50 border border-blue-200 rounded px-3 py-2">
+      {answersFrom && (
+        <p>
+          Attached answers for question{answersFrom.attached.length === 1 ? '' : 's'} {answersFrom.attached.join(', ')} from {fileName(answersFrom, jobId)} ({answersFrom.paper_key}).
+        </p>
+      )}
+      {unmatched.length > 0 && (
+        <p className="text-amber-800">
+          Answers for {unmatched.length === 1 ? 'question' : 'questions'} {unmatched.join(', ')} matched no question and were not attached.
+        </p>
+      )}
+    </div>
+  )
+}
 
 const SAVE_LABEL = { saving: 'Saving…', saved: 'Saved', error: 'Not saved' }
 // Two jobs saving at once (a paired review) show the state that most needs attention.
@@ -83,7 +101,7 @@ function FillWindow({ className, children }) {
 
 export default function ReviewPage() {
   const { jobId } = useParams()
-  const [search] = useSearchParams()
+  const [search, setSearch] = useSearchParams()
   const navigate = useNavigate()
   // The review queue, when this page sits under the import layout: for "next job".
   const reviewQueue = useOutletContext()?.reviewQueue
@@ -97,8 +115,8 @@ export default function ReviewPage() {
   const [metadataEdits, setMetadataEdits] = useState({})
   const [confirming, setConfirming] = useState(false)
   const [confirmError, setConfirmError] = useState(null)
-  // After a confirm: the created paper's questions, awaiting the topic-review step.
-  const [topicStep, setTopicStep] = useState(null)
+  // After a confirm that brought in a linked pair's answers: what came in, until the admin moves on.
+  const [confirmed, setConfirmed] = useState(null)
   // A paired review: which booklet the editor shows and where it opens ({ at, view, focus }, `at`
   // naming the paper it was chosen on; any other paper opens on its questions).
   const [shown, setShown] = useState(null)
@@ -160,8 +178,12 @@ export default function ReviewPage() {
   useEffect(() => () => Object.values(metaTimers.current).forEach(clearTimeout), [])
 
   // Pre-filled from the paper's own cover; an old job has only the filename's guess for the booklet.
-  const metadata = metadataEdits[paper?.key]
-    ?? mergeSuggested(emptyMetadata, review?.paper_metadata?.[paper?.key] ?? review?.filename_metadata ?? {})
+  // Details the admin saved from the sidebar (kept on the server) win over the cover, so a reload
+  // (e.g. on the topic step) confirms with what was entered.
+  const saved = review?.saved_metadata?.[paper?.key]
+  const metadata = metadataEdits[paper?.key] ?? (saved
+    ? { ...mergeSuggested(emptyMetadata, saved), new_school_name: saved.new_school_name ?? null }
+    : mergeSuggested(emptyMetadata, review?.paper_metadata?.[paper?.key] ?? review?.filename_metadata ?? {}))
   const setMetadata = m => {
     const key = paper?.key
     setMetadataEdits(e => ({ ...e, [key]: m }))
@@ -181,14 +203,34 @@ export default function ReviewPage() {
     if (otherJob) await partner.flushPending()
   }
 
+  // The topic step (`?step=topics` beside the paper): the last step of a pending question paper.
+  const onTopicStep = search.get('step') === 'topics' && paper && !paper.outcome && !answerOnly && paper.questions.length > 0
+
   function choosePaper(i) {
     setChosen({ jobId, idx: i })
+  }
+
+  // Next: topics: the boxes are saved first (the topics are labelled from them), then the step
+  // opens at its own URL, so a reload or a shared link comes back to it.
+  async function openTopics() {
+    dropMetadataSave(paper.key)
+    setConfirmError(null)
+    try {
+      // The sidebar's details too (best effort, as ever), so a reload of the step keeps them.
+      const details = Promise.resolve(api.import.savePaperMetadata(jobId, paper.key, metadataBody(metadata))).catch(() => {})
+      await Promise.all([saveAll(), details])
+    } catch (e) {
+      setConfirmError(e.message)
+      return
+    }
+    setSearch({ paper: paper.key, step: 'topics' })
   }
 
   // Mark the current paper decided; carry on with the next undecided one, or leave when none is.
   function decided(outcome, jobStatus) {
     main.markDecided(paper.key, outcome)
-    setTopicStep(null)
+    setConfirmed(null)
+    if (search.get('step')) setSearch({ paper: paper.key }, { replace: true })
     if (jobStatus === 'confirmed') {
       reviewQueue?.refresh()
       navigate(nextUrl ?? '/admin/import/review')
@@ -217,10 +259,10 @@ export default function ReviewPage() {
         paper_number: metadata.paper_number,
         is_premium: metadata.is_premium,
       })
-      setTopicStep({
-        paperId: result.paper_id, questions: result.questions || [], jobStatus: result.job_status,
-        answersFrom: result.answers_from ?? null, unmatched: result.unmatched ?? [],
-      })
+      const answersFrom = result.answers_from ?? null
+      const unmatched = result.unmatched ?? []
+      if (answersFrom || unmatched.length) setConfirmed({ answersFrom, unmatched, jobStatus: result.job_status })
+      else decided('confirmed', result.job_status)
     } catch (e) {
       setConfirmError(e.message)
     } finally {
@@ -296,34 +338,45 @@ export default function ReviewPage() {
   }
   if (!review) return <Spinner />
 
-  if (topicStep) {
-    const { answersFrom, unmatched } = topicStep
+  if (confirmed) {
     return (
-      <>
-        {(answersFrom || unmatched.length > 0) && (
-          <div role="status" className="mx-4 mt-4 text-sm bg-blue-50 border border-blue-200 rounded px-3 py-2">
-            {answersFrom && (
-              <p>
-                Attached answers for question{answersFrom.attached.length === 1 ? '' : 's'} {answersFrom.attached.join(', ')} from {fileName(answersFrom, jobId)} ({answersFrom.paper_key}).
-              </p>
-            )}
-            {unmatched.length > 0 && (
-              <p className="text-amber-800">
-                Answers for {unmatched.length === 1 ? 'question' : 'questions'} {unmatched.join(', ')} matched no question and were not attached.
-              </p>
-            )}
+      <div className="max-w-3xl mx-auto px-4 py-6 flex flex-col gap-3">
+        <p className="text-sm text-gray-700">{paperTitle(paper, paperIdx)} was confirmed.</p>
+        <AnswersOutcome answersFrom={confirmed.answersFrom} unmatched={confirmed.unmatched} jobId={jobId} />
+        <button
+          type="button" onClick={() => decided('confirmed', confirmed.jobStatus)}
+          className="self-start bg-blue-600 hover:bg-blue-700 text-white rounded px-4 py-2 text-sm font-medium"
+        >
+          Continue
+        </button>
+      </div>
+    )
+  }
+
+  if (onTopicStep) {
+    return (
+      <TopicStep
+        key={`${jobId}:${paper.key}`}
+        jobId={jobId}
+        paper={paper}
+        draft={main.topicDrafts[paper.key]}
+        subjectId={metadata.subject_id}
+        streamId={metadata.stream_id}
+        header={(
+          <div className="flex flex-col gap-1 text-sm">
+            <Link to="/admin/import/review" className="text-blue-600 hover:underline">← Review queue</Link>
+            <span className="text-gray-600 break-all">{review.filename} · {paperTitle(paper, paperIdx)}</span>
           </div>
         )}
-        <TopicReview
-          paperId={topicStep.paperId}
-          questions={topicStep.questions}
-          subjectId={metadata.subject_id}
-          streamId={metadata.stream_id}
-          onDone={() => decided('confirmed', topicStep.jobStatus)}
-          onCancel={() => decided('confirmed', topicStep.jobStatus)}
-          cancelLabel="Skip topics (set them later in Manage Papers)"
-        />
-      </>
+        confirmLabel={paired ? 'Confirm paper and answers' : 'Confirm paper'}
+        canConfirm={isMetadataComplete(metadata)}
+        confirming={confirming}
+        error={confirmError}
+        onConfirm={handleConfirmPaper}
+        onDraftChange={(number, parts) => main.setTopicDrafts(d => ({
+          ...d, [paper.key]: { ...d[paper.key], [number]: { ...d[paper.key]?.[number], parts, source: 'admin' } },
+        }))}
+      />
     )
   }
 
@@ -389,11 +442,11 @@ export default function ReviewPage() {
           refs={refs}
           questionCount={paper.questions.length}
           answerCount={placed ? linkedNumbers.length : paper.questions.filter(q => q.answer_rects.length > 0).length}
-          onNext={handleConfirmPaper}
+          onNext={openTopics}
           onCancel={handleSkipPaper}
           loading={confirming}
           error={confirmError}
-          confirmLabel={paired ? 'Confirm paper and answers →' : 'Confirm paper →'}
+          confirmLabel="Next: topics →"
           cancelLabel="Skip this paper"
           canConfirm={paper.questions.length > 0}
           schoolCombobox

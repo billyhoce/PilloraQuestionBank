@@ -153,6 +153,10 @@ export const api = {
     // Confirm resolves like `confirm` plus job_status; skip to { job_status }.
     confirmJobPaper: (id, payload) => request('POST', `/api/import/jobs/${id}/confirm`, payload),
     skipJobPaper: (id, paper_label) => request('POST', `/api/import/jobs/${id}/skip`, { paper_label }),
+    // The topic step's autosave: replace question `number`'s entry in paper `key`'s topic draft
+    // with `parts` (the save-topics parts shape) -> the stored entry { parts, source, fingerprint }.
+    saveTopicDraft: (id, key, number, parts) =>
+      request('PUT', `/api/import/jobs/${id}/papers/${encodeURIComponent(key)}/topic-draft/${number}`, { parts }),
     // Attach an answer-only paper to an existing paper: { key, paper_id, mode? } -> { attached, unmatched, modes, job_status }.
     attachJobPaper: (id, payload) => request('POST', `/api/import/jobs/${id}/attach`, payload),
     // "Match this paper": the booklets paper `key` could be paired with, ranked against `query`

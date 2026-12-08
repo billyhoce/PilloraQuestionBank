@@ -3,6 +3,7 @@ import {
   buildTopicLookup,
   emptyPart,
   partsFromApi,
+  partsFromPayload,
   partsHaveMissingTopics,
   partsToPayload,
   partsTotalMarks,
@@ -94,5 +95,27 @@ describe('partsHaveMissingTopics', () => {
 
   it('is false while the list is loading', () => {
     expect(partsHaveMissingTopics([part([{ topic_id: 99, subtopic_id: null }])], null)).toBe(false)
+  })
+})
+
+describe('partsFromPayload', () => {
+  it('turns saved parts back into the editor shape, one selection per subtopic or bare topic', () => {
+    expect(partsFromPayload([
+      { label: '(a)', marks: 2, topic_assignments: [{ topic_id: 1, subtopics: [{ subtopic_id: 11 }, { subtopic_id: 12 }] }, { topic_id: 2, subtopics: [] }] },
+      { label: '(b)', marks: null, topic_assignments: [] },
+    ])).toEqual([
+      { label: '(a)', marks: 2, selected: [{ topic_id: 1, subtopic_id: 11 }, { topic_id: 1, subtopic_id: 12 }, { topic_id: 2, subtopic_id: null }] },
+      { label: '(b)', marks: null, selected: [] },
+    ])
+  })
+
+  it('round-trips with partsToPayload', () => {
+    const payload = [{ label: '', marks: 4, topic_assignments: [{ topic_id: 3, subtopics: [{ subtopic_id: 30 }] }] }]
+    expect(partsToPayload(partsFromPayload(payload))).toEqual(payload)
+  })
+
+  it('gives one blank part for nothing saved', () => {
+    expect(partsFromPayload([])).toEqual([emptyPart()])
+    expect(partsFromPayload(undefined)).toEqual([emptyPart()])
   })
 })
