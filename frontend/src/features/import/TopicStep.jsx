@@ -156,6 +156,7 @@ function QuestionImages({ paper, question }) {
  * is saved to the draft (debounced, per question); edits and applied suggestions are reported
  * through `onDraftChange(number, parts, source)`. Confirm saves whatever is still waiting, then
  * calls `onConfirm`; it waits while any question is labelling or a chip names a deleted topic.
+ * Confirm without finishing topics asks first, then does the same without waiting for labelling.
  */
 export default function TopicStep({
   jobId, paper, draft, subjectId, streamId, header, confirmLabel, canConfirm = true,
@@ -191,6 +192,14 @@ export default function TopicStep({
     const saved = await autosave.flush()
     setFlushing(false)
     if (saved) await onConfirm()
+  }
+
+  // The deliberate way past unfinished topics (the AI is down, the subject has no topic list yet):
+  // the draft as it stands, even mid-labelling; the confirm gives a question without an entry one
+  // blank part.
+  function confirmWithoutFinishing() {
+    if (!window.confirm('Confirm this paper without finishing its topics? Questions still labelling or without topics get one blank part; set them later in Manage Papers.')) return
+    confirm()
   }
 
   return (
@@ -231,6 +240,12 @@ export default function TopicStep({
       <div className="mt-6 flex items-center justify-end gap-3 sticky bottom-0 bg-white py-3 border-t border-gray-200">
         {error && <div className="mr-auto"><ErrorBanner message={error} /></div>}
         {anyDeleted && <p className="text-xs text-red-600">{DELETED_TOPICS_SAVE_ERROR}</p>}
+        <button
+          type="button" onClick={confirmWithoutFinishing} disabled={busy || anyDeleted || !canConfirm}
+          className="text-sm text-gray-600 hover:text-gray-800 hover:underline disabled:opacity-50 disabled:no-underline"
+        >
+          Confirm without finishing topics
+        </button>
         <button
           type="button" onClick={confirm} disabled={busy || anyDeleted || ai.anyLabelling || !canConfirm}
           className="bg-blue-600 hover:bg-blue-700 text-white rounded px-6 py-2 text-sm font-medium flex items-center gap-2 disabled:opacity-50"

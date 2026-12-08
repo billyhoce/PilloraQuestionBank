@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Outlet, Route, Routes, useLocation } from 'react-router-dom'
@@ -1056,6 +1056,64 @@ describe('ReviewPage: the topic step', () => {
     expect(screen.getByRole('button', { name: /^Confirm paper/ })).toBeDisabled()
     await userEvent.click(screen.getByRole('button', { name: 'Remove topic' }))
     expect(screen.getByRole('button', { name: /^Confirm paper/ })).toBeEnabled()
+  })
+
+  describe('Confirm without finishing topics', () => {
+    const withoutFinishing = () => screen.getByRole('button', { name: 'Confirm without finishing topics' })
+    let ask
+    beforeEach(() => {
+      ask = vi.spyOn(window, 'confirm')
+      api.import.confirmJobPaper.mockResolvedValue({ paper_id: 7, job_status: 'review_ready', questions: [] })
+    })
+    afterEach(() => ask.mockRestore())
+
+    it('asks, then saves a pending edit and confirms the paper while a question is still labelling', async () => {
+      ask.mockReturnValue(true)
+      api.import.labelTopicDraftQuestion.mockReturnValue(new Promise(() => {}))
+      api.import.review.mockResolvedValue(withDraft({ 1: entry([{ label: '(a)', marks: 2, topic_assignments: [] }]) }))
+      renderAt(TOPIC_URL)
+      const q1 = await screen.findByRole('region', { name: 'Question 1' })
+      await within(screen.getByRole('region', { name: 'Question 2' })).findByText(/Labeling/)
+      fireEvent.change(within(q1).getByLabelText('Part 1 marks'), { target: { value: '3' } })
+      expect(screen.getByRole('button', { name: /^Confirm paper/ })).toBeDisabled()
+      await userEvent.click(withoutFinishing())
+      expect(ask).toHaveBeenCalledTimes(1)
+      await waitFor(() => expect(api.import.confirmJobPaper).toHaveBeenCalledWith('j1', {
+        paper_label: 'q1', ...FILLED, year: 2024, paper_number: '1', is_premium: true,
+      }))
+      expect(api.import.saveTopicDraft).toHaveBeenCalledWith('j1', 'q1', 1, [{ label: '(a)', marks: 3, topic_assignments: [] }])
+      expect(api.import.saveTopicDraft.mock.invocationCallOrder[0]).toBeLessThan(api.import.confirmJobPaper.mock.invocationCallOrder[0])
+      expect(await screen.findByRole('tab', { name: /q1 \/ a1/ })).toHaveTextContent('(confirmed)')
+    })
+
+    it('does nothing when the admin cancels the prompt', async () => {
+      ask.mockReturnValue(false)
+      renderAt(TOPIC_URL)
+      const q1 = await screen.findByRole('region', { name: 'Question 1' })
+      fireEvent.change(within(q1).getByLabelText('Part 1 marks'), { target: { value: '3' } })
+      await userEvent.click(withoutFinishing())
+      expect(ask).toHaveBeenCalledTimes(1)
+      expect(api.import.saveTopicDraft).not.toHaveBeenCalled()
+      expect(screen.getByRole('status', { name: 'Topic draft' })).toHaveTextContent('Saving')
+      expect(api.import.confirmJobPaper).not.toHaveBeenCalled()
+      expect(screen.getByRole('region', { name: 'Question 1' })).toBeInTheDocument()
+    })
+
+    it('is held, like Confirm, while a chip names a deleted topic', async () => {
+      api.import.review.mockResolvedValue(withDraft({ 1: entry([{ label: '', marks: 1, topic_assignments: [{ topic_id: 99, subtopics: [] }] }]) }))
+      renderAt(TOPIC_URL)
+      expect(await screen.findByText('Deleted topic — remove or replace')).toBeInTheDocument()
+      expect(withoutFinishing()).toBeDisabled()
+    })
+
+    it('shows the server’s refusal of the confirm', async () => {
+      ask.mockReturnValue(true)
+      api.import.confirmJobPaper.mockRejectedValue({ message: 'Question 1: Invalid topic_id 10' })
+      renderAt(TOPIC_URL)
+      await screen.findByRole('region', { name: 'Question 1' })
+      await userEvent.click(withoutFinishing())
+      expect(await screen.findByText('Question 1: Invalid topic_id 10')).toBeInTheDocument()
+    })
   })
 
   describe('AI labelling', () => {

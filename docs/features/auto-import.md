@@ -387,6 +387,12 @@ is in the bank, no outcome is recorded, the job stays `review_ready` and keeps i
 - **Confirm paper** (**Confirm paper and answers** for a pair) saves any waiting draft edit first
   (and confirms nothing if that save fails), then confirms the paper. It waits while any question
   is labelling, a chip names a deleted topic or the paper's details are incomplete.
+- **Confirm without finishing topics** is the deliberate way to import a paper whose topics can't be
+  finished (the AI is down, the subject has no topic list yet). It asks first (cancelling does
+  nothing), then saves any waiting draft edit and confirms through the same route, without waiting
+  for questions still labelling: the draft as it stands is imported and a question without an entry
+  gets one blank part (set its topics later in Manage Papers). It is held, like Confirm, by a
+  deleted-topic chip or incomplete details, and the server's checks of the draft still apply.
 - **← Review queue** leaves the step; the draft is kept.
 - **← Back to boxes** returns to the paper's boxes and details (drops `step=topics`); **Next: topics**
   comes back. The server keeps the draft in step with those edits, whichever tab made them:

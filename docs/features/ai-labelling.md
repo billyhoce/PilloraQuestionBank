@@ -103,7 +103,9 @@ flowchart LR
   **Retry**. Every edit is saved to the topic draft (per question, 800 ms after the last change)
   with a Saving… / Saved / Not saved indicator; **Confirm paper** is disabled while any question is
   labelling, saves what is still waiting, then imports the paper with these parts in the same
-  commit.
+  commit. **Confirm without finishing topics** (asks first) does the same without waiting for
+  labelling: questions without a draft entry get one blank part
+  ([auto-import.md](./auto-import.md#topic-step)).
 - The Parts editor (shared by the import review step and the Manage Papers question editor), per part:
   label, marks, topic/subtopic chips with a picker. Admins can **add and delete parts**; deleting the
   last part leaves one blank part. There is no question-level marks field — a live **Total** shows
