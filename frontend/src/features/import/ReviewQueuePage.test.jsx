@@ -211,6 +211,40 @@ describe('ReviewQueuePage', () => {
     ask.mockRestore()
   })
 
+  it('counts the papers with topics in progress, which are still to decide', async () => {
+    const drafting = paper('q2', 'question', { topics_in_progress: true })
+    const job = { ...OLD, papers: [paper('q1', 'question', { status: 'confirmed' }), drafting, paper('q3', 'question')] }
+    api.import.listJobs.mockResolvedValue(listing([job, NEWER]))
+    renderPage()
+    const cards = await screen.findAllByTestId('review-card')
+    expect(within(cards[0]).getByText(/3 papers, 2 still to decide, 1 with topics in progress/)).toBeInTheDocument()
+    expect(within(cards[1]).queryByText(/topics in progress/)).toBeNull()
+  })
+
+  it('reviews a card with topics in progress on that paper\'s topic step', async () => {
+    const drafting = paper('q2', 'question', { topics_in_progress: true })
+    api.import.listJobs.mockResolvedValue(listing([{ ...OLD, papers: [paper('q1', 'question'), drafting] }]))
+    renderPage()
+    const [card] = await screen.findAllByTestId('review-card')
+    expect(within(card).getByRole('link', { name: 'Review' }))
+      .toHaveAttribute('href', '/admin/import/jobs/old/review?paper=q2&step=topics')
+  })
+
+  it('reviews a pair whose question paper has topics in progress on its topic step', async () => {
+    const qjob = { ...OLD, id: 'qj', papers: [paper('q1', 'question', {
+      linked: true, topics_in_progress: true,
+      partner: { job_id: 'aj', paper_key: 'a1', filename: 'P1 Soln.pdf', ingest_paper_id: 2 },
+    })] }
+    const ajob = { ...NEWER, id: 'aj', papers: [paper('a1', 'answer_only', {
+      linked: true, partner: { job_id: 'qj', paper_key: 'q1', filename: 'old.pdf', ingest_paper_id: 1 },
+    })] }
+    api.import.listJobs.mockResolvedValue(listing([ajob, qjob]))
+    renderPage()
+    const [card] = await screen.findAllByTestId('review-card')
+    expect(within(card).getByRole('link', { name: 'Review' }))
+      .toHaveAttribute('href', '/admin/import/jobs/qj/review?paper=q1&step=topics')
+  })
+
   it('says when there is nothing to review', async () => {
     api.import.listJobs.mockResolvedValue(listing([]))
     renderPage()
