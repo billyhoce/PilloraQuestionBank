@@ -67,6 +67,7 @@ from app.services.topic_draft import (
     keep_ai_suggestion,
     parts_from_suggestion,
     question_to_label,
+    reconcile_topic_drafts,
     save_question_draft,
     topic_drafts,
 )
@@ -383,7 +384,8 @@ def _paper_summary(
     is the school name read from its cover (pre-fills the queue's "Match this paper" popup, #93).
     ``partner`` is the paper it is linked to and ``suggestion`` (answer-only) the question paper
     suggested for it, each ``{ingest_paper_id, job_id, filename, paper_key}``: the queue groups a
-    linked pair into one card and offers suggestions as "Looks like a pair"."""
+    linked pair into one card and offers suggestions as "Looks like a pair". ``topics_in_progress``
+    marks a pending paper with a topic draft (it still counts as undecided)."""
     coverage = coverage or {"answer_coverage": "none", "unanswered": []}
     return {
         "id": row.id,
@@ -401,6 +403,7 @@ def _paper_summary(
         "linked": row.matched_ingest_paper_id is not None,
         "match_status": row.match_status,
         "match_note": row.match_note,
+        "topics_in_progress": row.status == "pending" and bool(row.topic_draft),
         "extracted_school": extracted_school,
         "partner": partner,
         "suggestion": suggestion,
@@ -649,6 +652,7 @@ def save_proposal(
         raise HTTPException(status_code=409, detail="This job has no proposal to edit yet")
     except ProposalEditError as e:
         raise HTTPException(status_code=422, detail=str(e))
+    reconcile_topic_drafts(db, job)  # entries of questions whose boxes changed are labelled again (#102)
     add_event(db, job.id, "proposal_edited", actor_user_id=current_user.id)
     db.commit()
     log_job_event(job.id, "review edits saved")
@@ -1004,7 +1008,8 @@ def label_topic_draft_question(
             raise labelling_http_error(e, ref)
         try:
             entry, saved = keep_ai_suggestion(
-                db, job, paper_key, number, parts_from_suggestion(result.parts), fingerprint(question)
+                db, job, paper_key, number, parts_from_suggestion(result.parts),
+                fingerprint(question), (subject_id, stream_id),
             )
         except ReviewActionError as e:
             db.rollback()

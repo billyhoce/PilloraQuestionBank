@@ -216,6 +216,20 @@ describe('AutoImport', () => {
     expect(within(history()).getByRole('link', { name: 'Review' })).toHaveAttribute('href', '/admin/import/jobs/j9/review')
   })
 
+  it('counts the papers with topics in progress in the history', async () => {
+    const p = (key, extra) => ({ key, role: 'question', status: 'pending', ...extra })
+    api.import.listJobs.mockResolvedValue(listing([
+      { id: 'a', filename: 'drafting.pdf', status: 'review_ready', created_at: daysAgo(1),
+        papers: [p('q1', { topics_in_progress: true }), p('q2', { topics_in_progress: true }), p('q3')] },
+      { id: 'b', filename: 'fresh.pdf', status: 'review_ready', created_at: daysAgo(1), papers: [p('q1')] },
+    ]))
+    renderPage()
+    await screen.findByText('drafting.pdf')
+    const row = name => within(history()).getByText(name).closest('tr')
+    expect(within(row('drafting.pdf')).getByText('2 with topics in progress')).toBeInTheDocument()
+    expect(within(row('fresh.pdf')).queryByText(/topics in progress/)).toBeNull()
+  })
+
   it('offers Retry in the history only on jobs with a failed or blocked task', async () => {
     api.import.listJobs.mockResolvedValue(listing([
       { id: 'q', filename: 'queued.pdf', status: 'queued', tasks_failed: 0, created_at: daysAgo(1) },

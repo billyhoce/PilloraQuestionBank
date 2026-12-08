@@ -109,20 +109,52 @@ def parts_from_suggestion(parts: list[dict]) -> list[dict]:
 
 
 def keep_ai_suggestion(
-    db: Session, job: IngestJob, key: str, number: int, parts: list[dict], labelled_fingerprint: str
+    db: Session, job: IngestJob, key: str, number: int, parts: list[dict],
+    labelled_fingerprint: str, labelled_scope: tuple[int, int],
 ) -> tuple[dict, bool]:
     """Write ``parts`` (the AI's suggestion for question ``number``, labelled from boxes with
-    ``labelled_fingerprint``) as that question's topic draft entry, marked ``ai``, unless the entry
-    is the admin's (their edit wins) or the question's boxes changed while Claude worked. Does not
+    ``labelled_fingerprint`` against ``labelled_scope``, a ``(subject_id, stream_id)``) as that
+    question's topic draft entry, marked ``ai``, unless the entry is the admin's (their edit wins)
+    or the question's boxes or the paper's subject or stream changed while Claude worked. Does not
     commit. Returns ``(entry, whether it was written)``."""
     row, paper = _open_question_paper(db, job, key)
     question = _paper_question(paper, key, number)
     entry = {"parts": parts, "source": "ai", "fingerprint": labelled_fingerprint}
     current = (row.topic_draft or {}).get(str(number))
-    if (current and current.get("source") == "admin") or fingerprint(question) != labelled_fingerprint:
+    stale = fingerprint(question) != labelled_fingerprint or (row.subject_id, row.stream_id) != labelled_scope
+    if (current and current.get("source") == "admin") or stale:
         return entry, False
     row.topic_draft = {**(row.topic_draft or {}), str(number): entry}  # a new dict: JSON is not tracked in place
     return entry, True
+
+
+def _rows_with_drafts(db: Session, job: IngestJob):
+    return db.scalars(
+        select(IngestPaper).where(IngestPaper.job_id == job.id, IngestPaper.topic_draft.isnot(None))
+    ).all()
+
+
+def reconcile_topic_drafts(db: Session, job: IngestJob) -> None:
+    """After the admin's box edits were saved: keep each entry whose question is still in its paper
+    with the question rectangles it was labelled from, and drop the rest (a question merged,
+    deleted or renumbered away, or whose boxes changed, is labelled again). Answer rectangles are
+    not in the fingerprint, so editing them keeps every entry. Does not commit."""
+    papers = current_papers(job)
+    for row in _rows_with_drafts(db, job):
+        questions = {str(q["number"]): q for q in (papers.get(row.paper_key) or {}).get("questions", [])}
+        kept = {
+            number: entry for number, entry in row.topic_draft.items()
+            if number in questions and entry.get("fingerprint") == fingerprint(questions[number])
+        }
+        if kept != row.topic_draft:
+            row.topic_draft = kept or None
+
+
+def clear_topic_drafts(db: Session, job: IngestJob) -> None:
+    """Drop every paper's topic draft (a Retry regenerated the proposal they were labelled from).
+    Does not commit."""
+    for row in _rows_with_drafts(db, job):
+        row.topic_draft = None
 
 
 def topic_drafts(db: Session, job: IngestJob) -> dict[str, dict]:

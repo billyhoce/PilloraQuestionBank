@@ -48,8 +48,9 @@ flowchart LR
     (about 144 dpi), against the paper's **saved** subject + stream; it is refused while either is
     unset, once the paper is decided, or when the job is not `review_ready`.
   - The server **writes the suggestion to the draft (as `ai`) before answering**, so one that lands
-    after the admin refreshed or left is kept. It never overwrites an entry the admin wrote, nor
-    one whose question boxes changed while Claude worked; the suggestion is still returned.
+    after the admin refreshed or left is kept. It never overwrites an entry the admin wrote, and
+    keeps nothing when the question's boxes or the paper's subject or stream changed while Claude
+    worked; the suggestion is still returned.
   - **Re-run AI** / **Retry** replaces that question's draft with the new suggestion (the page saves
     it as the admin's when the server kept the admin's entry). An admin edit made while a question
     is labelling wins over the suggestion.
@@ -122,7 +123,9 @@ flowchart LR
   - Manual import: **Cancel import** deletes the just-confirmed paper and its pages; topics created
     from the picker meanwhile are kept.
   - Auto import: nothing is lost. The paper stays pending with its topic draft; opening it again
-    (refresh, review queue, shared link) returns to the topic step as it was left.
+    (refresh, review queue, shared link) returns to the topic step as it was left. **← Back to
+    boxes** keeps every entry except those its box or subject/stream edits undo
+    ([auto-import.md](./auto-import.md#topic-step)).
 
 ### Save rules
 

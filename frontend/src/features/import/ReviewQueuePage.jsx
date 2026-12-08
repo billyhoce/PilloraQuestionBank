@@ -9,7 +9,7 @@ import { useReferenceData } from './importMetadata'
 import MatchDialog from './MatchDialog'
 import useReviewQueue from './useReviewQueue'
 import { groupJobs, jobRole, suggestedPairs } from './queueGroups'
-import { describeMetadata, matchState, mayBeAnswers, needsPartner } from './reviewQueueText'
+import { describeMetadata, matchState, mayBeAnswers, needsPartner, topicsInProgress } from './reviewQueueText'
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
 
@@ -17,7 +17,20 @@ const TONE = { green: 'text-green-700', amber: 'text-amber-700' }
 const OUTCOME = { confirmed: 'Confirmed', skipped: 'Skipped', attached: 'Attached' }
 const smallBtn = 'ml-2 rounded border px-1.5 py-0.5 disabled:opacity-50'
 
-const reviewUrl = (jobId, key) => `/admin/import/jobs/${jobId}/review${key ? `?paper=${encodeURIComponent(key)}` : ''}`
+const reviewUrl = (jobId, key, topics = false) =>
+  `/admin/import/jobs/${jobId}/review${key ? `?paper=${encodeURIComponent(key)}${topics ? '&step=topics' : ''}` : ''}`
+
+// Where a card's Review opens: a pair's question paper, else the job's first paper with topics in
+// progress, on its topic step when it has them; else the review page's own first undecided paper.
+function cardReviewUrl(group) {
+  if (group.pair) {
+    const job = group.jobs.find(j => j.id === group.pair.jobId)
+    const drafting = topicsInProgress(job?.papers).some(p => p.key === group.pair.key)
+    return reviewUrl(group.pair.jobId, group.pair.key, drafting)
+  }
+  const [drafting] = topicsInProgress(group.jobs[0].papers)
+  return drafting ? reviewUrl(group.jobs[0].id, drafting.key, true) : reviewUrl(group.jobs[0].id)
+}
 
 function PaperLine({ paper, refs, onMatch, onAnswers, busy }) {
   const meta = describeMetadata(paper, refs)
@@ -65,6 +78,7 @@ function PaperLine({ paper, refs, onMatch, onAnswers, busy }) {
 function JobBlock({ job, role, isNew, refs, onMatch, onAnswers, busy }) {
   const papers = job.papers ?? []
   const pending = papers.filter(p => p.status === 'pending').length
+  const drafting = topicsInProgress(papers).length
   return (
     <div>
       <div className="flex flex-wrap items-center gap-x-2">
@@ -78,6 +92,7 @@ function JobBlock({ job, role, isNew, refs, onMatch, onAnswers, busy }) {
       <div className="text-xs text-gray-500 mt-0.5">
         {job.page_count ? `${plural(job.page_count, 'page')} · ` : ''}
         {papers.length ? `${plural(papers.length, 'paper')}${pending < papers.length ? `, ${pending} still to decide` : ''}` : 'No paper found'}
+        {drafting > 0 && `, ${drafting} with topics in progress`}
         {job.warnings_count > 0 && <span className="text-amber-700"> · {plural(job.warnings_count, 'warning')}</span>}
         {job.needs_review && <span className="text-amber-700"> · Pages flagged for a closer look</span>}
       </div>
@@ -217,7 +232,7 @@ export default function ReviewQueuePage() {
                 ))}
               </div>
               <Link
-                to={group.pair ? reviewUrl(group.pair.jobId, group.pair.key) : reviewUrl(group.jobs[0].id)}
+                to={cardReviewUrl(group)}
                 className="shrink-0 bg-blue-600 hover:bg-blue-700 text-white rounded px-3 py-1.5 text-sm font-medium"
               >
                 Review
