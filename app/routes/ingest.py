@@ -16,7 +16,7 @@ from app.deps import (
 from app.log_context import set_context
 from app.services.ingest_events import add_event
 from app.logger import Timer, log, log_event, log_job_event
-from app.models.orm import INGEST_JOB_STATUSES, IngestJob, IngestPaper, Paper, Question
+from app.models.orm import INGEST_JOB_STATUSES, PART_LABEL_MAX, IngestJob, IngestPaper, Paper, Question
 from app.pdf.image_processing import downscale_for_ai
 from app.routes.auth import require_admin
 from app.services.ai_labelling import LabellingError, suggest_parts
@@ -38,7 +38,7 @@ from app.services.ingest_papers import (
 )
 from app.services.answer_mapping import mapping_table
 from app.services.match_candidates import find_candidates
-from app.services.ingest_confirm import ReviewActionError, attach_answers, confirm_job_paper, skip_job_paper
+from app.services.ingest_confirm import attach_answers, confirm_job_paper, skip_job_paper
 from app.services.ingest_jobs import (
     InvalidPdfError,
     JobNotCancellableError,
@@ -57,20 +57,13 @@ from app.services.ingest_review import (
     PageRangeError,
     build_review,
     extract_page_range,
-    review_crops,
     save_edited_proposal,
 )
 from app.services.paper_admin import school_level_conflict
 from app.services.question_parts import scoped_topic_ids, set_question_parts, validate_parts
-from app.services.topic_draft import (
-    fingerprint,
-    keep_ai_suggestion,
-    parts_from_suggestion,
-    question_to_label,
-    reconcile_topic_drafts,
-    save_question_draft,
-    topic_drafts,
-)
+from app.services.review_errors import ReviewActionError
+from app.services.topic_draft import reconcile_topic_drafts, topic_drafts, topics_in_progress
+from app.services.topic_step import label_draft_question, save_question_draft
 from app.storage.object_store import ObjectStore
 from app.storage.s3_client import delete_object, get_presigned_url
 
@@ -141,7 +134,7 @@ class TopicAssignment(BaseModel):
 class PartIn(BaseModel):
     # Bounded to the width of question_part.label so an over-long label is
     # rejected with a 422 rather than silently truncated on the way in.
-    label: str = Field("", max_length=32)
+    label: str = Field("", max_length=PART_LABEL_MAX)
     marks: Optional[int] = None
     topic_assignments: list[TopicAssignment] = []
 
@@ -217,10 +210,10 @@ def confirm(
     return _confirm_response(db, paper.id)
 
 
-def labelling_http_error(e: LabellingError, ref) -> HTTPException:
+def labelling_http_error(e: LabellingError) -> HTTPException:
     """Log a failed AI labelling call and answer it with the status and message the core mapped it
     to. Shared by every route that labels a question."""
-    log.error("AI labelling of question %s %s: %s", ref, e.reason, e.__cause__ or e)
+    log.error("AI labelling of question %s %s: %s", e.log_name, e.reason, e.__cause__ or e)
     return HTTPException(status_code=e.status, detail=e.message)
 
 
@@ -269,10 +262,10 @@ def ai_topics(
         try:
             result = suggest_parts(
                 db, label_question, image_bytes_list,
-                subject_id=paper.subject_id, stream_id=paper.stream_id, ref=question.id,
+                subject_id=paper.subject_id, stream_id=paper.stream_id, log_name=question.id,
             )
         except LabellingError as e:
-            raise labelling_http_error(e, payload.question_id)
+            raise labelling_http_error(e)
 
     log_event(
         f"AI labelled question {payload.question_id} ({n} page(s)) in {t_total.elapsed:.1f}s: "
@@ -385,7 +378,7 @@ def _paper_summary(
     ``partner`` is the paper it is linked to and ``suggestion`` (answer-only) the question paper
     suggested for it, each ``{ingest_paper_id, job_id, filename, paper_key}``: the queue groups a
     linked pair into one card and offers suggestions as "Looks like a pair". ``topics_in_progress``
-    marks a pending paper with a topic draft (it still counts as undecided)."""
+    marks a pending question paper with a topic draft (it still counts as undecided)."""
     coverage = coverage or {"answer_coverage": "none", "unanswered": []}
     return {
         "id": row.id,
@@ -403,7 +396,7 @@ def _paper_summary(
         "linked": row.matched_ingest_paper_id is not None,
         "match_status": row.match_status,
         "match_note": row.match_note,
-        "topics_in_progress": row.status == "pending" and bool(row.topic_draft),
+        "topics_in_progress": topics_in_progress(row),
         "extracted_school": extracted_school,
         "partner": partner,
         "suggestion": suggestion,
@@ -708,6 +701,8 @@ class PaperMetadataEditIn(BaseModel):
     exam_type_id: Optional[int] = None
     stream_id: Optional[int] = None
     paper_number: Optional[str] = None
+    # The sidebar's premium tick; omitted (null) leaves the saved choice as it is.
+    is_premium: Optional[bool] = None
 
 
 @router.put("/jobs/{job_id}/papers/{paper_key}/metadata")
@@ -719,10 +714,16 @@ def save_paper_metadata(
     db: Session = Depends(get_db),
 ):
     """Record the admin's edits to one paper's metadata on its ``ingest_paper`` row (source
-    ``admin`` when a value changed). Called as the admin edits the review sidebar."""
+    ``admin`` when a value changed). Called as the admin edits the review sidebar, and by Next:
+    topics. A stream and a level of different school levels are refused (422), as Confirm refuses
+    them, so the conflict shows before any topic work."""
     job = _get_own_job(db, job_id, current_user)
     if job.status != "review_ready":
         raise HTTPException(status_code=409, detail=f"A {job.status} job's metadata cannot be edited")
+    if payload.stream_id is not None and payload.level_id is not None:
+        conflict = school_level_conflict(db, payload.stream_id, payload.level_id)
+        if conflict:
+            raise HTTPException(status_code=422, detail=conflict)
     db.refresh(job, with_for_update=True)
     row = get_paper_row(db, job, paper_key) or (sync_job_papers(db, job) and get_paper_row(db, job, paper_key))
     if row is None:
@@ -984,43 +985,19 @@ def label_topic_draft_question(
     store: ObjectStore = Depends(get_object_store),
     label_question=Depends(get_question_labeller),
 ):
-    """AI labelling of one question of a pending paper on its topic step: its question boxes,
-    cropped from the review page images, labelled against the paper's saved subject + stream. The
-    suggestion is written to the topic draft (``ai``) before answering, so one that lands after the
-    admin left is kept, unless the entry is the admin's. Answers ``{parts, source, fingerprint,
-    saved}``; ``saved`` is false when the draft was left alone. Not a job event."""
+    """AI labelling of one question of a pending paper on its topic step, kept in the topic draft
+    (``ai``) unless the entry is the admin's or the question changed meanwhile. Answers ``{parts,
+    source, fingerprint, saved, reason}``; ``reason`` (``admin`` or ``stale``) says why ``saved`` is
+    false. See ``app.services.topic_step.label_draft_question``. Not a job event."""
     job = _get_own_job(db, job_id, current_user)
-    ref = f"{paper_key} Q{number} of job {job.id}"
-    with Timer() as t_total:
-        try:
-            paper, question, subject_id, stream_id = question_to_label(db, job, paper_key, number)
-            db.commit()  # release the job's lock while Claude works
-            with Timer() as t_img:
-                images = [downscale_for_ai(c) for c in review_crops(job, paper, question["question_rects"], store)]
-        except ReviewActionError as e:
-            db.rollback()
-            raise HTTPException(status_code=e.status, detail=e.message)
-        try:
-            result = suggest_parts(
-                db, label_question, images, subject_id=subject_id, stream_id=stream_id, ref=ref,
-            )
-        except LabellingError as e:
-            raise labelling_http_error(e, ref)
-        try:
-            entry, saved = keep_ai_suggestion(
-                db, job, paper_key, number, parts_from_suggestion(result.parts),
-                fingerprint(question), (subject_id, stream_id),
-            )
-        except ReviewActionError as e:
-            db.rollback()
-            raise HTTPException(status_code=e.status, detail=e.message)
-        db.commit()
-    log_event(
-        f"AI labelled {ref} ({len(images)} box(es)) in {t_total.elapsed:.1f}s: "
-        f"images {t_img.elapsed:.2f}s, Claude {result.label_seconds:.1f}s"
-        f"{'' if saved else ', draft left as it was'}"
-    )
-    return {**entry, "saved": saved}
+    try:
+        return label_draft_question(db, job, paper_key, number, store, label_question)
+    except ReviewActionError as e:
+        db.rollback()
+        raise HTTPException(status_code=e.status, detail=e.message)
+    except LabellingError as e:
+        db.rollback()
+        raise labelling_http_error(e)
 
 
 class JobSkipIn(BaseModel):

@@ -8,11 +8,12 @@ so the two never disagree, and it is what matching queries read. See docs/DATA_M
 
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.orm import IngestJob, IngestPaper, School, SchoolAlias
 from app.services.answer_coverage import NONE, current_papers, job_coverage
+from app.services.topic_draft import clear_draft, clear_draft_on_new_scope
 
 METADATA_FIELDS = ("school_id", "year", "level_id", "subject_id", "exam_type_id", "stream_id", "paper_number")
 
@@ -52,7 +53,8 @@ def sync_job_papers(db: Session, job: IngestJob) -> list[IngestPaper]:
     metadata the worker read: ``report["paper_metadata"][key]`` (source ``cover``), else the old
     job-wide ``filename_metadata`` (source ``filename``). A re-run keeps the row and its status,
     matches and any admin-edited metadata; it refreshes the role and, while pending and not
-    admin-edited, the cover metadata. Does not commit."""
+    admin-edited, the cover metadata (a new subject or stream clears the topic draft). Does not
+    commit."""
     report = job.report or {}
     per_paper = report.get("paper_metadata") or {}
     existing = {r.paper_key: r for r in db.scalars(select(IngestPaper).where(IngestPaper.job_id == job.id))}
@@ -76,6 +78,7 @@ def sync_job_papers(db: Session, job: IngestJob) -> list[IngestPaper]:
             row.role = role
             if row.status == "pending" and row.metadata_source != "admin" and key in per_paper:
                 meta = _clean(per_paper[key])
+                clear_draft_on_new_scope(row, meta["subject_id"], meta["stream_id"])
                 for f, v in meta.items():  # a re-run's fresher cover reading
                     setattr(row, f, v)
                 row.cover_school_name = _cover_school(per_paper[key], meta)
@@ -174,16 +177,18 @@ def learn_school_alias(db: Session, job: IngestJob, key: str, school_id: int | N
 
 def set_metadata(db: Session, job: IngestJob, key: str, metadata: dict, source: str = "admin") -> IngestPaper | None:
     """Store ``metadata`` (the seven fields, plus ``new_school_name`` for a school not in the list
-    yet) on the paper's row. ``source`` becomes ``admin`` only if a value actually changed. A new
-    subject or stream clears the paper's topic draft: its topics belong to the old one (#102). Does
-    not commit. Returns None for an unknown key."""
+    yet, and ``is_premium`` when given) on the paper's row. ``source`` becomes ``admin`` only if one
+    of the seven fields or the school name actually changed (premium is never read from a cover, so
+    it does not count). A new subject or stream clears the paper's topic draft: its topics belong
+    to the old one (#102). Does not commit. Returns None for an unknown key."""
     row = _row_or_sync(db, job, key)
     if row is None:
         return None
     new = _clean(metadata)
     new.update(_school_fields(db, metadata, new["school_id"]))
-    if (row.subject_id, row.stream_id) != (new["subject_id"], new["stream_id"]):
-        row.topic_draft = None
+    if (metadata or {}).get("is_premium") is not None:
+        row.is_premium = bool(metadata["is_premium"])
+    clear_draft_on_new_scope(row, new["subject_id"], new["stream_id"])
     if any(getattr(row, f) != v for f, v in new.items()):
         for f, v in new.items():
             setattr(row, f, v)
@@ -192,15 +197,20 @@ def set_metadata(db: Session, job: IngestJob, key: str, metadata: dict, source: 
 
 
 def saved_metadata(db: Session, job: IngestJob) -> dict[str, dict]:
-    """The details the admin saved from the review sidebar, by paper key, for each pending paper
-    whose details are admin-edited: the review page pre-fills from them, so a reload keeps them."""
+    """The details the admin saved from the review sidebar (with ``is_premium``: null when never
+    chosen), by paper key, for each pending paper whose details are admin-edited or whose premium
+    choice was saved: the review page pre-fills from them, so a reload keeps them."""
     rows = db.scalars(
         select(IngestPaper).where(
-            IngestPaper.job_id == job.id, IngestPaper.status == "pending", IngestPaper.metadata_source == "admin"
+            IngestPaper.job_id == job.id, IngestPaper.status == "pending",
+            or_(IngestPaper.metadata_source == "admin", IngestPaper.is_premium.isnot(None)),
         )
     )
     return {
-        r.paper_key: {**{f: getattr(r, f) for f in METADATA_FIELDS}, "new_school_name": r.new_school_name}
+        r.paper_key: {
+            **{f: getattr(r, f) for f in METADATA_FIELDS},
+            "new_school_name": r.new_school_name, "is_premium": r.is_premium,
+        }
         for r in rows
     }
 
@@ -383,7 +393,7 @@ def switch_role(db: Session, job: IngestJob, key: str, role: str) -> IngestPaper
     """"This is an answer booklet" / "This is a question booklet": make paper ``key`` an
     ``answer_only`` or a ``question`` paper. Rewrites the paper in the worker's proposal and in the
     admin's edit (its label, so its key, stays), releases any link or proposal without rejecting it,
-    and re-matches it. A Retry that regenerates the proposal brings the pipeline's role back.
+    clears its topic draft (its boxes changed sides) and re-matches it. A Retry that regenerates the proposal brings the pipeline's role back.
     ``409`` unless the job is ``review_ready`` and the paper pending. Does not commit."""
     from app.services.ingest_confirm import paper_key
     from app.services.ingest_matching import match_row
@@ -413,6 +423,7 @@ def switch_role(db: Session, job: IngestJob, key: str, role: str) -> IngestPaper
     else:
         row.match_status = row.match_note = row.proposed_paper_id = row.suggested_ingest_paper_id = None
     row.role = role
+    clear_draft(row)
     db.flush()
     match_row(db, row)
     if partner is not None and partner.matched_ingest_paper_id is None:

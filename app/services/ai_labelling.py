@@ -19,14 +19,16 @@ from app.models.orm import Stream, Subject, Topic
 
 
 class LabellingError(Exception):
-    """The labeller failed. ``status``/``message`` are what the API answers; ``reason`` finishes the
-    caller's log line ("AI labelling of question 12 <reason>: <cause>")."""
+    """The labeller failed. ``status``/``message`` are what the API answers; ``log_name`` (the
+    question, as the caller named it) and ``reason`` make the caller's log line ("AI labelling of
+    question <log_name> <reason>: <cause>")."""
 
-    def __init__(self, status: int, message: str, reason: str):
+    def __init__(self, status: int, message: str, reason: str, log_name):
         super().__init__(message)
         self.status = status
         self.message = message
         self.reason = reason
+        self.log_name = log_name
 
 
 @dataclass
@@ -82,31 +84,31 @@ def suggest_parts(
     *,
     subject_id: int,
     stream_id: int,
-    ref,
+    log_name,
 ) -> SuggestedParts:
     """Label one question from its (downscaled) question images against ``subject_id`` +
-    ``stream_id``'s topics. ``ref`` names the question in the labeller's log line (a bank question
-    id, or e.g. a proposal question). Raises ``LabellingError`` when the labeller fails."""
+    ``stream_id``'s topics. ``log_name`` names the question in log lines (a bank question id, or
+    e.g. "q1 Q3 of job …" for a proposal question). Raises ``LabellingError`` when the labeller fails."""
     with Timer() as t_topics:
         topics = topic_options(db, subject_id, stream_id)
         subject = db.get(Subject, subject_id)
         stream = db.get(Stream, stream_id)
     if subject is None or stream is None:
-        raise LabellingError(422, "Unknown subject or stream", "had no subject or stream")
-    question = _QuestionToLabel(id=ref, paper=_Scope(subject=subject, stream=stream))
+        raise LabellingError(422, "Unknown subject or stream", "had no subject or stream", log_name)
+    question = _QuestionToLabel(id=log_name, paper=_Scope(subject=subject, stream=stream))
     try:
         with Timer() as t_label:
             result = label_question(question, topics, images)
     except TruncatedResponseError as e:
         raise LabellingError(
-            502, "The AI response was cut off — please retry this question.", "was cut off"
+            502, "The AI response was cut off — please retry this question.", "was cut off", log_name
         ) from e
     except anthropic.RateLimitError as e:
         raise LabellingError(
-            429, "AI topic labeling is rate limited — please retry in a moment.", "was rate limited"
+            429, "AI topic labeling is rate limited — please retry in a moment.", "was rate limited", log_name
         ) from e
     except anthropic.APIError as e:
         raise LabellingError(
-            503, "AI topic labeling is temporarily unavailable — please retry.", "failed"
+            503, "AI topic labeling is temporarily unavailable — please retry.", "failed", log_name
         ) from e
     return SuggestedParts(parts=result["parts"], topics_seconds=t_topics.elapsed, label_seconds=t_label.elapsed)

@@ -11,26 +11,28 @@ the paper's ``ingest_paper`` row (``topic_draft``), keyed by question number (as
 ``parts`` has the shape every parts payload has (``PartIn``). Saving an entry checks nothing about
 topics: the draft is the admin's work in progress (a chip may even be red). Confirming the paper
 checks every entry with the rules the topic save uses and writes them in the paper's commit
-(:func:`draft_parts_for_confirm`). See docs/features/auto-import.md and docs/features/ai-labelling.md.
+(:func:`draft_parts_for_confirm`).
+
+Every way a draft goes out of date is a function here: a new subject or stream
+(:func:`clear_draft_on_new_scope`), a skip or role switch (:func:`clear_draft`), saved box edits
+(:func:`reconcile_topic_drafts`) and a Retry that regenerated the proposal
+(:func:`clear_topic_drafts`). The topic step's own actions, which lock the job, are in
+``app/services/topic_step.py``. See docs/features/auto-import.md and docs/features/ai-labelling.md.
 """
 
 import hashlib
 import json
 from types import SimpleNamespace
-from typing import Any
+from typing import Literal
 
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.orm import IngestJob, IngestPaper
+from app.models.orm import PART_LABEL_MAX, IngestJob, IngestPaper
 from app.services.answer_coverage import current_papers
-from app.services.ingest_confirm import ReviewActionError, outcomes
-from app.services.ingest_papers import get_row, sync_job_papers
 from app.services.question_parts import scoped_topic_ids, validate_parts
-
-# The width of ``question_part.label``: a longer label is refused, never cut.
-PART_LABEL_MAX = 32
+from app.services.review_errors import ReviewActionError
 
 
 def fingerprint(question: dict) -> str:
@@ -43,50 +45,29 @@ def fingerprint(question: dict) -> str:
     return hashlib.sha256(json.dumps(rects).encode()).hexdigest()[:16]
 
 
-def _open_question_paper(db: Session, job: IngestJob, key: str) -> tuple[IngestPaper, dict]:
-    """The pending question paper ``key`` of a ``review_ready`` job (its row and its proposal), or a
-    ``ReviewActionError``. Locks the job, so two saves of one paper's draft run one after another."""
-    if job.status != "review_ready":
-        raise ReviewActionError(409, f"A {job.status} job's topics cannot be edited")
-    db.refresh(job, with_for_update=True)
-    paper = current_papers(job).get(key)
-    row = paper and (get_row(db, job, key) or (sync_job_papers(db, job) and get_row(db, job, key)))
-    if paper is None or row is None:
-        raise ReviewActionError(404, f"This job has no paper {key!r}")
-    done = outcomes(job).get(key)
-    if done or row.status != "pending":
-        raise ReviewActionError(409, f"Paper {key!r} was already {done or row.status}")
-    if paper.get("role") == "answer_only":
-        raise ReviewActionError(422, f"Paper {key!r} holds answers only and has no topics")
-    return row, paper
-
-
-def _paper_question(paper: dict, key: str, number: int) -> dict:
-    question = next((q for q in paper.get("questions", []) if q["number"] == number), None)
-    if question is None:
-        raise ReviewActionError(404, f"Paper {key!r} has no question {number}")
-    return question
-
-
-def save_question_draft(db: Session, job: IngestJob, key: str, number: int, parts: list[dict]) -> dict:
-    """Replace question ``number``'s entry in paper ``key``'s topic draft with ``parts``, marked
-    ``admin`` (last write wins). Does not commit. Returns the entry."""
-    row, paper = _open_question_paper(db, job, key)
-    question = _paper_question(paper, key, number)
-    entry = {"parts": parts, "source": "admin", "fingerprint": fingerprint(question)}
+def write_entry(row: IngestPaper, number: int, parts: list[dict], source: str, labelled_from: str) -> dict:
+    """Make ``parts`` question ``number``'s entry in ``row``'s topic draft, written by ``source``
+    (``admin`` or ``ai``) from boxes with fingerprint ``labelled_from``. Does not commit. Returns
+    the entry."""
+    entry = {"parts": parts, "source": source, "fingerprint": labelled_from}
     row.topic_draft = {**(row.topic_draft or {}), str(number): entry}  # a new dict: JSON is not tracked in place
     return entry
 
 
-def question_to_label(db: Session, job: IngestJob, key: str, number: int) -> tuple[dict, dict, int, int]:
-    """What AI labelling of question ``number`` of pending paper ``key`` needs: ``(paper,
-    question, subject_id, stream_id)``, the subject and stream being the paper's saved ones (422
-    when either is unset). Locks the job: the caller ends the transaction before calling Claude."""
-    row, paper = _open_question_paper(db, job, key)
-    question = _paper_question(paper, key, number)
-    if row.subject_id is None or row.stream_id is None:
-        raise ReviewActionError(422, "Set the paper's subject and stream before labelling its topics")
-    return paper, question, row.subject_id, row.stream_id
+def ai_refusal(
+    row: IngestPaper, question: dict, labelled_from: str, labelled_scope: tuple[int, int]
+) -> Literal["admin", "stale"] | None:
+    """Why an AI suggestion for ``question`` (labelled from boxes with fingerprint
+    ``labelled_from`` against ``labelled_scope``, a ``(subject_id, stream_id)``) must not be
+    written to ``row``'s draft: ``admin`` when the entry is the admin's (their edit wins), ``stale``
+    when the question's boxes or the paper's subject or stream changed while Claude worked; else
+    None."""
+    current = (row.topic_draft or {}).get(str(question["number"]))
+    if current and current.get("source") == "admin":
+        return "admin"
+    if fingerprint(question) != labelled_from or (row.subject_id, row.stream_id) != labelled_scope:
+        return "stale"
+    return None
 
 
 def parts_from_suggestion(parts: list[dict]) -> list[dict]:
@@ -108,24 +89,23 @@ def parts_from_suggestion(parts: list[dict]) -> list[dict]:
     return out
 
 
-def keep_ai_suggestion(
-    db: Session, job: IngestJob, key: str, number: int, parts: list[dict],
-    labelled_fingerprint: str, labelled_scope: tuple[int, int],
-) -> tuple[dict, bool]:
-    """Write ``parts`` (the AI's suggestion for question ``number``, labelled from boxes with
-    ``labelled_fingerprint`` against ``labelled_scope``, a ``(subject_id, stream_id)``) as that
-    question's topic draft entry, marked ``ai``, unless the entry is the admin's (their edit wins)
-    or the question's boxes or the paper's subject or stream changed while Claude worked. Does not
-    commit. Returns ``(entry, whether it was written)``."""
-    row, paper = _open_question_paper(db, job, key)
-    question = _paper_question(paper, key, number)
-    entry = {"parts": parts, "source": "ai", "fingerprint": labelled_fingerprint}
-    current = (row.topic_draft or {}).get(str(number))
-    stale = fingerprint(question) != labelled_fingerprint or (row.subject_id, row.stream_id) != labelled_scope
-    if (current and current.get("source") == "admin") or stale:
-        return entry, False
-    row.topic_draft = {**(row.topic_draft or {}), str(number): entry}  # a new dict: JSON is not tracked in place
-    return entry, True
+# --- invalidation -------------------------------------------------------------------------------
+
+
+def clear_draft(row: IngestPaper | None) -> None:
+    """Drop ``row``'s whole topic draft: the paper was skipped (its draft has nowhere to go) or
+    switched role (its boxes changed sides; an answer-only paper has no topics). Does not commit."""
+    if row is not None:
+        row.topic_draft = None
+
+
+def clear_draft_on_new_scope(row: IngestPaper, subject_id: int | None, stream_id: int | None) -> None:
+    """``row`` is about to take ``subject_id`` + ``stream_id``: if either differs from what it has,
+    drop its topic draft, whose topics belong to the old ones (#102). Call it before writing them,
+    whoever does (the review sidebar, or the worker re-reading the cover after a Retry). Does not
+    commit."""
+    if (row.subject_id, row.stream_id) != (subject_id, stream_id):
+        row.topic_draft = None
 
 
 def _rows_with_drafts(db: Session, job: IngestJob):
@@ -154,17 +134,26 @@ def clear_topic_drafts(db: Session, job: IngestJob) -> None:
     """Drop every paper's topic draft (a Retry regenerated the proposal they were labelled from).
     Does not commit."""
     for row in _rows_with_drafts(db, job):
-        row.topic_draft = None
+        clear_draft(row)
+
+
+# --- reading ------------------------------------------------------------------------------------
 
 
 def topic_drafts(db: Session, job: IngestJob) -> dict[str, dict]:
-    """Each pending paper's topic draft, by paper key (papers without one are left out)."""
+    """Each pending question paper's topic draft, by paper key (papers without one are left out)."""
     rows = db.scalars(
         select(IngestPaper).where(
-            IngestPaper.job_id == job.id, IngestPaper.status == "pending", IngestPaper.topic_draft.isnot(None)
+            IngestPaper.job_id == job.id, IngestPaper.status == "pending", IngestPaper.role == "question",
+            IngestPaper.topic_draft.isnot(None),
         )
     )
     return {r.paper_key: r.topic_draft for r in rows if r.topic_draft}
+
+
+def topics_in_progress(row: IngestPaper) -> bool:
+    """Whether ``row`` is a pending question paper with topics entered on its topic step."""
+    return row.status == "pending" and row.role == "question" and bool(row.topic_draft)
 
 
 def _as_parts(parts: list[dict]) -> list[SimpleNamespace]:
@@ -189,11 +178,11 @@ def draft_parts_for_confirm(
     db: Session, row: IngestPaper | None, numbers: set[int], subject_id: int, stream_id: int
 ):
     """The parts each question of paper ``row`` (its question ``numbers``; an entry for any other
-    number is left out) is confirmed with, from its topic draft, checked
-    the way the topic save checks them (every topic in ``subject_id`` + ``stream_id``, every
-    subtopic under its topic, part labels at most ``PART_LABEL_MAX`` long), all before anything is
-    written. Returns ``({question number: parts}, valid topic ids)``; a question with no entry is
-    left out (it keeps its one blank part). A bad entry raises ``ReviewActionError`` (422)."""
+    number is left out) is confirmed with, from its topic draft, checked the way the topic save
+    checks them (every topic in ``subject_id`` + ``stream_id``, every subtopic under its topic,
+    part labels at most ``PART_LABEL_MAX`` long), all before anything is written. Returns
+    ``({question number: parts}, valid topic ids)``; a question with no entry is left out (it keeps
+    its one blank part). A bad entry raises ``ReviewActionError`` (422)."""
     draft = (row.topic_draft if row is not None else None) or {}
     valid = scoped_topic_ids(db, subject_id, stream_id)
     out: dict[int, list] = {}

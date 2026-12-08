@@ -10,7 +10,8 @@ from PIL import Image
 from question_extractor.config import ExtractConfig
 
 from app.models.orm import IngestJob
-from app.services.ingest_confirm import ReviewActionError, paper_key
+from app.services.ingest_confirm import paper_key
+from app.services.review_errors import ReviewActionError
 from app.services.ingest_jobs import InvalidPdfError, job_prefix
 from app.storage.object_store import ObjectStore
 

@@ -117,7 +117,46 @@ def test_the_review_carries_the_details_the_admin_saved_so_a_reload_keeps_them(a
     edit = {k: v for k, v in meta.items() if k != "is_premium"}
     assert admin_client.put(f"/api/import/jobs/{job.id}/papers/q1/metadata", json=edit).status_code == 200
     saved = admin_client.get(f"/api/import/jobs/{job.id}/review").json()["saved_metadata"]
-    assert saved == {"q1": {**edit, "new_school_name": None}}
+    assert saved == {"q1": {**edit, "new_school_name": None, "is_premium": None}}
+
+
+def test_the_premium_choice_is_saved_with_the_details_so_a_reload_keeps_it(admin_client, env):
+    """Unticking premium in the sidebar survives a refresh of the topic step (never re-ticked)."""
+    setup, meta = env
+    job = setup()
+    resp = admin_client.put(f"/api/import/jobs/{job.id}/papers/q1/metadata", json={**meta, "is_premium": False})
+    assert resp.status_code == 200, resp.text
+    saved = admin_client.get(f"/api/import/jobs/{job.id}/review").json()["saved_metadata"]
+    assert saved["q1"]["is_premium"] is False
+
+
+def test_a_premium_choice_is_kept_even_when_no_other_detail_was_edited(admin_client, db_session, env):
+    """Premium is never read from a cover, so choosing it leaves the details' source as it was."""
+    from app.services.ingest_papers import sync_job_papers
+
+    setup, meta = env
+    job = setup()
+    cover = {k: v for k, v in meta.items() if k != "is_premium"}
+    job.report = {"paper_metadata": {"q1": cover}}
+    sync_job_papers(db_session, job)
+    db_session.commit()
+    resp = admin_client.put(f"/api/import/jobs/{job.id}/papers/q1/metadata", json={**cover, "is_premium": False})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["metadata_source"] == "cover"
+    saved = admin_client.get(f"/api/import/jobs/{job.id}/review").json()["saved_metadata"]
+    assert saved["q1"] == {**cover, "new_school_name": None, "is_premium": False}
+
+
+def test_details_pairing_a_stream_with_a_level_of_another_school_level_are_refused(admin_client, env, reference_data):
+    """Next: topics saves the details first, so the conflict Confirm would refuse shows up before
+    any topic work."""
+    setup, meta = env
+    job = setup()
+    conflicting = {**meta, "level_id": reference_data["other_level"].id}
+    resp = admin_client.put(f"/api/import/jobs/{job.id}/papers/q1/metadata", json=conflicting)
+    assert resp.status_code == 422
+    assert "different school levels" in resp.json()["detail"]
+    assert admin_client.get(f"/api/import/jobs/{job.id}/review").json()["saved_metadata"] == {}
 
 
 def test_draft_is_admin_only(public_client, env):

@@ -75,13 +75,14 @@ def test_a_subject_or_stream_change_clears_the_whole_draft(admin_client, db_sess
     save_metadata(admin_client, job, details(meta))
     drafted(admin_client, job, 1, 2)
     if field == "stream_id":
-        other = reference_data["other_stream"].id
+        # with a level of the stream's own school level: a conflicting pair is not saved at all
+        change = {"stream_id": reference_data["other_stream"].id, "level_id": reference_data["other_level"].id}
     else:
         science = Subject(name="Science")
         db_session.add(science)
         db_session.commit()
-        other = science.id
-    save_metadata(admin_client, job, details(meta, **{field: other}))
+        change = {"subject_id": science.id}
+    save_metadata(admin_client, job, details(meta, **change))
     assert review_drafts(admin_client, job) == {}
 
 
@@ -127,3 +128,42 @@ def test_a_save_that_leaves_no_entry_leaves_no_draft(admin_client, env):
     drafted(admin_client, job, 2)
     save_questions(admin_client, job, [Q1])
     assert review_drafts(admin_client, job) == {}
+
+
+def test_making_the_paper_answers_only_clears_its_draft(admin_client, db_session, env):
+    setup, _ = env
+    job = setup()
+    drafted(admin_client, job, 1, 2)
+    resp = admin_client.post(f"/api/import/jobs/{job.id}/papers/q1/role", json={"role": "answer_only"})
+    assert resp.status_code == 200, resp.text
+    db_session.expire_all()
+    assert db_session.query(IngestPaper).filter_by(job_id=job.id, paper_key="q1").one().topic_draft is None
+    assert review_drafts(admin_client, job) == {}
+
+
+@pytest.mark.parametrize("cover_stream, kept", [("stream", True), ("other_stream", False)])
+def test_a_cover_read_again_with_another_subject_or_stream_clears_the_draft(
+    db_session, env, reference_data, cover_stream, kept
+):
+    """After a Retry the worker re-reads each cover (``sync_job_papers``); a pending paper whose
+    details were not edited takes the new reading, and a new subject or stream drops its topics."""
+    from app.services.ingest_papers import sync_job_papers
+
+    setup, meta = env
+    rd = reference_data
+    cover = {k: v for k, v in meta.items() if k != "is_premium"}
+    job = setup()
+    job.report = {"paper_metadata": {"q1": cover}}
+    sync_job_papers(db_session, job)
+    row = db_session.query(IngestPaper).filter_by(job_id=job.id, paper_key="q1").one()
+    draft = {"1": {"parts": [part()], "source": "ai", "fingerprint": "f"}}
+    row.topic_draft = draft
+    db_session.commit()
+
+    job.report = {"paper_metadata": {"q1": {**cover, "stream_id": rd[cover_stream].id}}}
+    sync_job_papers(db_session, job)
+    db_session.commit()
+
+    db_session.expire_all()
+    row = db_session.query(IngestPaper).filter_by(job_id=job.id, paper_key="q1").one()
+    assert row.topic_draft == (draft if kept else None)

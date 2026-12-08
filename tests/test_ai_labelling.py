@@ -21,7 +21,7 @@ def test_labels_images_without_a_bank_question(db_session, reference_data, stub_
 
     result = suggest_parts(
         db_session, stub_labeller, [b"img-1", b"img-2"],
-        subject_id=rd["subject"].id, stream_id=rd["stream"].id, ref="job 1 paper q1 Q3",
+        subject_id=rd["subject"].id, stream_id=rd["stream"].id, log_name="job 1 paper q1 Q3",
     )
 
     assert result.parts == parts
@@ -43,7 +43,7 @@ def test_sends_only_that_subject_and_streams_topics(db_session, reference_data, 
     db_session.flush()
     stub_labeller.result = {"parts": [{"label": "", "marks": None, "selections": []}]}
 
-    suggest_parts(db_session, stub_labeller, [b"img"], subject_id=rd["subject"].id, stream_id=rd["stream"].id, ref="x")
+    suggest_parts(db_session, stub_labeller, [b"img"], subject_id=rd["subject"].id, stream_id=rd["stream"].id, log_name="x")
 
     _question, topics, _images = stub_labeller.calls[0]
     assert [t["id"] for t in topics] == [rd["topic"].id, bare.id]
@@ -72,7 +72,7 @@ def test_labeller_failures_map_to_one_status_each(db_session, reference_data, st
     stub_labeller.error = error
 
     with pytest.raises(LabellingError) as caught:
-        suggest_parts(db_session, stub_labeller, [b"img"], subject_id=rd["subject"].id, stream_id=rd["stream"].id, ref="x")
+        suggest_parts(db_session, stub_labeller, [b"img"], subject_id=rd["subject"].id, stream_id=rd["stream"].id, log_name="x")
 
     assert caught.value.status == status
     assert words in caught.value.message
@@ -82,7 +82,7 @@ def test_unknown_subject_or_stream_is_refused_without_calling_the_labeller(db_se
     rd = reference_data
 
     with pytest.raises(LabellingError) as caught:
-        suggest_parts(db_session, stub_labeller, [b"img"], subject_id=rd["subject"].id, stream_id=99999, ref="x")
+        suggest_parts(db_session, stub_labeller, [b"img"], subject_id=rd["subject"].id, stream_id=99999, log_name="x")
 
     assert caught.value.status == 422
     assert stub_labeller.calls == []

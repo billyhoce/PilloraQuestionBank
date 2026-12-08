@@ -8,6 +8,8 @@ import pytest
 from PIL import Image
 
 from app.ai.topic_labeler import TruncatedResponseError
+from app.deps import get_question_labeller
+from app.main import app
 from app.services.ingest_jobs import job_prefix
 from app.services.ingest_review import REVIEW_ZOOM
 from tests.test_ai_labelling import _connection_error, _rate_limit_error
@@ -116,9 +118,75 @@ def test_an_admin_entry_is_never_overwritten_but_the_suggestion_is_still_returne
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["saved"] is False
+    assert resp.json()["reason"] == "admin"
     assert resp.json()["parts"] == stored_parts(reference_data)
     entry = drafts(admin_client, job)["q1"]["1"]
     assert (entry["source"], entry["parts"]) == ("admin", mine)
+
+
+def stale_while_labelling(stub, change):
+    """Make the labeller run ``change()`` while it works, as a save from another tab would."""
+    def label(question, topics, images):
+        change()
+        return stub(question, topics, images)
+
+    app.dependency_overrides[get_question_labeller] = lambda: label  # the stub fixture removes it
+
+
+def test_a_suggestion_for_boxes_that_changed_meanwhile_is_not_kept_and_says_stale(
+    admin_client, db_session, env, reference_data, stub_labeller
+):
+    from app.models.orm import IngestPaper
+
+    setup, save_scope = env
+    job = setup()
+    save_scope(admin_client, job)
+    stub_labeller.result = suggestion(reference_data)
+
+    def move_a_box():
+        edited = {**job.proposal, "papers": [{**job.proposal["papers"][0], "questions": [
+            {**qn, "question_rects": [{**qn["question_rects"][0], "y0": qn["question_rects"][0]["y0"] + 40}]}
+            if qn["number"] == 1 else qn
+            for qn in job.proposal["papers"][0]["questions"]
+        ]}]}
+        job.proposal_edited = edited
+        db_session.commit()
+
+    stale_while_labelling(stub_labeller, move_a_box)
+    resp = admin_client.post(label_url(job, 1))
+
+    assert resp.status_code == 200, resp.text
+    assert (resp.json()["saved"], resp.json()["reason"]) == (False, "stale")
+    assert drafts(admin_client, job) == {}
+    assert db_session.query(IngestPaper).filter_by(job_id=job.id, paper_key="q1").one().topic_draft is None
+
+
+def test_a_suggestion_for_a_stream_changed_meanwhile_says_stale(admin_client, db_session, env, reference_data, stub_labeller):
+    from app.models.orm import IngestPaper
+
+    setup, save_scope = env
+    job = setup()
+    save_scope(admin_client, job)
+    stub_labeller.result = suggestion(reference_data)
+
+    def change_stream():
+        row = db_session.query(IngestPaper).filter_by(job_id=job.id, paper_key="q1").one()
+        row.stream_id = reference_data["other_stream"].id
+        db_session.commit()
+
+    stale_while_labelling(stub_labeller, change_stream)
+    resp = admin_client.post(label_url(job, 1))
+
+    assert (resp.json()["saved"], resp.json()["reason"]) == (False, "stale")
+    assert drafts(admin_client, job) == {}
+
+
+def test_a_kept_suggestion_has_no_reason(admin_client, env, reference_data, stub_labeller):
+    setup, save_scope = env
+    job = setup()
+    save_scope(admin_client, job)
+    body = admin_client.post(label_url(job, 1)).json()
+    assert body["saved"] is True and body["reason"] is None
 
 
 def test_labelling_again_replaces_an_ai_entry_and_leaves_the_other_questions(
