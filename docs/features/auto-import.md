@@ -196,6 +196,8 @@ import, or Manual import when one is in progress in this tab.
 - Every job, settled ones included, newest first: filename, status, failure reason, created time,
   age badge, Claude cost, and **Review** (`review_ready`), **Retry** (a failed or blocked task to reopen),
   **Cancel** where allowed.
+- "N with topics in progress" under the status when undecided papers have a saved
+  [topic draft](#topic-step); nothing when none.
 - **Age badge** on unsettled jobs: "waiting N days" / "waiting today" since upload; amber after
   **14 days**.
 - Filters, combinable: **Awaiting review** (`review_ready` + `failed`), **Unmatched answers** (a
@@ -224,10 +226,14 @@ not here; they stay on the Auto import board.
 - A question booklet and the answer booklet linked to it share **one card**, reviewed together; a
   **Looks like a pair** strip above the cards offers suggested pairs with **Pair** / **Not a pair**
   ([qa-pairing.md](./qa-pairing.md#from-the-review-queue)).
+- **Review** goes back to unfinished topic work: a pair opens its question paper, on its
+  [topic step](#topic-step) (`step=topics`) when that has topics in progress; a lone job opens its
+  first paper with topics in progress on its topic step, else its first undecided paper.
 
 Each card shows, per job:
-- filename and **Review**, age badge, page count, papers and how many are still to decide, warnings,
-  and "Pages flagged for a closer look" when a task needs review
+- filename and **Review**, age badge, page count, papers and how many are still to decide, how many
+  of those have topics in progress (a saved [topic draft](#topic-step); shown only when some do),
+  warnings, and "Pages flagged for a closer look" when a task needs review
 - one line per proposed paper:
   - Questions / Answers and its key (`q1`, `a1`)
   - its metadata in words (school · year · level · subject · exam type · paper no.), naming the

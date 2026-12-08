@@ -375,7 +375,8 @@ def _paper_summary(
     is the school name read from its cover (pre-fills the queue's "Match this paper" popup, #93).
     ``partner`` is the paper it is linked to and ``suggestion`` (answer-only) the question paper
     suggested for it, each ``{ingest_paper_id, job_id, filename, paper_key}``: the queue groups a
-    linked pair into one card and offers suggestions as "Looks like a pair"."""
+    linked pair into one card and offers suggestions as "Looks like a pair". ``topics_in_progress``
+    marks a pending paper with a topic draft (it still counts as undecided)."""
     coverage = coverage or {"answer_coverage": "none", "unanswered": []}
     return {
         "id": row.id,
@@ -393,6 +394,7 @@ def _paper_summary(
         "linked": row.matched_ingest_paper_id is not None,
         "match_status": row.match_status,
         "match_note": row.match_note,
+        "topics_in_progress": row.status == "pending" and bool(row.topic_draft),
         "extracted_school": extracted_school,
         "partner": partner,
         "suggestion": suggestion,

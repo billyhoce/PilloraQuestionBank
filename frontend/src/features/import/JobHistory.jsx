@@ -8,6 +8,7 @@ import { formatUsd, monthLabel } from './costFormat'
 import JobDetail from './JobDetail'
 import { AWAITING_QUERY } from './jobAge'
 import { CANCELLABLE, STATUS_LABELS, canRetry, formatCreated } from './jobStatus'
+import { topicsInProgress } from './reviewQueueText'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -31,6 +32,12 @@ function Spend({ spend }) {
       Claude spend: {month(spend.this_month)} · {month(spend.last_month)}
     </p>
   )
+}
+
+// How many of a job's undecided papers have a saved topic draft; nothing when none.
+function TopicsInProgress({ papers }) {
+  const n = topicsInProgress(papers).length
+  return n > 0 ? <div className="text-xs text-amber-700">{n} with topics in progress</div> : null
 }
 
 // Every job, settled ones included, with search and filters. Unfiltered it shows `allJobs` (the
@@ -153,6 +160,7 @@ export default function JobHistory({ allJobs, spend, version, onRetry, onCancel 
                     {job.status === 'failed' && job.error && (
                       <div className="text-xs text-red-600 break-words">{job.error}</div>
                     )}
+                    <TopicsInProgress papers={job.papers} />
                   </td>
                   <td className="px-3 py-2 whitespace-nowrap">
                     {formatCreated(job.created_at)}
