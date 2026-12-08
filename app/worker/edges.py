@@ -59,6 +59,7 @@ from app.services.ingest_jobs import (
 from app.services.ingest_matching import match_job
 from app.services.ingest_papers import sync_job_papers
 from app.services.ingest_review import extract_pages
+from app.services.topic_draft import clear_topic_drafts
 from app.storage.object_store import ObjectStore
 from app.worker.store import API_OWNED, SOURCE_NAME, SqlStore
 
@@ -220,6 +221,7 @@ class Edges:
                 self._objects.put(prefix + image.name, image.read_bytes(), "image/webp")
             if proposal != job.proposal:
                 job.proposal_edited = None  # edits of the old proposal (before a Retry) would hide this one
+                clear_topic_drafts(db, job)  # labelled from those edits' boxes (#102)
             job.proposal = proposal
             job.debug = self._debug_bundle(ctx)
             job.report = {

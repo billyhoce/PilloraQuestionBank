@@ -406,6 +406,9 @@ def skip_job_paper(job: IngestJob, key: str, db: Any, store: ObjectStore, admin:
     source_key = job.source_key
     settled = _record(job, key, "skipped", None)
     set_status(db, job, key, "skipped")
+    row = get_row(db, job, key)
+    if row is not None:
+        row.topic_draft = None  # never imported: its topic draft has nowhere to go (#102)
     _release_link(db, job, key)
     add_event(db, job_id, "paper_skipped", actor_user_id=getattr(admin, "id", None), paper_label=key, job_settled=settled)
     db.commit()

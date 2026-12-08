@@ -104,7 +104,9 @@ flowchart LR
   - Manual import: **Cancel import** deletes the just-confirmed paper and its pages; topics created
     from the picker meanwhile are kept.
   - Auto import: nothing is lost. The paper stays pending with its topic draft; opening it again
-    (refresh, review queue, shared link) returns to the topic step as it was left.
+    (refresh, review queue, shared link) returns to the topic step as it was left. **← Back to
+    boxes** keeps every entry except those its box or subject/stream edits undo
+    ([auto-import.md](./auto-import.md#topic-step)).
 
 ### Save rules
 

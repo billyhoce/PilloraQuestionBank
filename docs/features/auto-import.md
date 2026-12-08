@@ -113,7 +113,8 @@ stateDiagram-v2
   already decided (a new proposal would orphan that decision).
 - A rejected PDF (see Rules) fails the same way again on Retry.
 - Saved review edits are discarded when a Retry produces a different proposal (they were drawn on
-  the old one); if the regenerated proposal is identical, the edits are kept.
+  the old one), and every paper's topic draft with them; if the regenerated proposal is identical,
+  the edits and drafts are kept. Drafts never block a Retry: their papers are still undecided.
 
 ### Cancel
 
@@ -364,7 +365,7 @@ The last step of reviewing a question paper, before Confirm. The paper is still 
 is in the bank, no outcome is recorded, the job stays `review_ready` and keeps its S3 files.
 
 - **Next: topics** saves waiting box edits (both booklets of a pair) and the sidebar's details, then
-  opens the step at `?paper=<key>&step=topics`.
+  opens the step at `?paper=<key>&step=topics` with the topic draft as the server now has it.
 - Each question shows its question boxes cropped from the review page images beside the
   [Parts editor](./ai-labelling.md#review-and-save) and topic picker (inline topic creation, red
   deleted-topic chips).
@@ -378,6 +379,13 @@ is in the bank, no outcome is recorded, the job stays `review_ready` and keeps i
   (and confirms nothing if that save fails), then confirms the paper. It waits while a chip names a
   deleted topic or the paper's details are incomplete.
 - **← Review queue** leaves the step; the draft is kept.
+- **← Back to boxes** returns to the paper's boxes and details (drops `step=topics`); **Next: topics**
+  comes back. The server keeps the draft in step with those edits, whichever tab made them:
+  - saved box edits drop the entries of questions that are gone (merged, deleted, renumbered away)
+    or whose question boxes changed, so those are labelled again; untouched questions keep theirs.
+    Answer-box edits keep every entry.
+  - a saved change of the paper's **subject or stream** clears the whole draft; the other details
+    leave it alone.
 
 ## Deciding each paper
 
@@ -408,7 +416,7 @@ identified by its key: its question label (`q1`), else its answer label (`a1`), 
 - Then the page moves on as after any decision.
 
 **Skip**
-- Asks first; the paper is not imported. Same job/paper rules as Confirm.
+- Asks first; the paper is not imported and its topic draft is cleared. Same job/paper rules as Confirm.
 - Skipping a linked paper releases the link; its partner is matched afresh.
 
 **Attach** (answer-only papers): adds the answers to a paper already in the bank. See

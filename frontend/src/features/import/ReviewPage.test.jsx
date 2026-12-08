@@ -1073,6 +1073,36 @@ describe('ReviewPage: the topic step', () => {
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/admin/import/review'))
   })
 
+  it('Back to boxes leaves the topic step for the boxes and details, and Next: topics returns', async () => {
+    renderAt(TOPIC_URL)
+    await screen.findByRole('region', { name: 'Question 1' })
+    await userEvent.click(screen.getByRole('link', { name: /Back to boxes/ }))
+    const next = await screen.findByRole('button', { name: /Next: topics/ })
+    expect(screen.queryByRole('region', { name: 'Question 1' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('search')).toHaveTextContent('?paper=q1')
+    expect(screen.getByTestId('search')).not.toHaveTextContent('step=topics')
+    await waitFor(() => expect(next).toBeEnabled())
+    await userEvent.click(next)
+    expect(await screen.findByRole('region', { name: 'Question 1' })).toBeInTheDocument()
+  })
+
+  it('returning to the topic step shows only the entries the server kept after the edits', async () => {
+    const labelled = n => entry([{ label: `(q${n})`, marks: n, topic_assignments: [] }])
+    api.import.review.mockResolvedValue(withDraft({ 1: labelled(1), 2: labelled(2) }))
+    renderAt(TOPIC_URL)
+    const q2 = await screen.findByRole('region', { name: 'Question 2' })
+    expect(within(q2).getByLabelText('Part 1 label')).toHaveValue('(q2)')
+    await userEvent.click(screen.getByRole('link', { name: /Back to boxes/ }))
+    // Meanwhile question 2's boxes changed: the server dropped its entry.
+    api.import.review.mockResolvedValue(withDraft({ 1: labelled(1) }))
+    const next = await screen.findByRole('button', { name: /Next: topics/ })
+    await waitFor(() => expect(next).toBeEnabled())
+    await userEvent.click(next)
+    const q1 = await screen.findByRole('region', { name: 'Question 1' })
+    expect(within(q1).getByLabelText('Part 1 label')).toHaveValue('(q1)')
+    expect(within(screen.getByRole('region', { name: 'Question 2' })).getByLabelText('Part 1 label')).toHaveValue('')
+  })
+
   it('ignores the topic step for a paper already decided', async () => {
     api.import.review.mockResolvedValue({
       ...TOPICS, proposal: { ...TOPICS.proposal, papers: [{ ...TOPICS.proposal.papers[0], outcome: 'confirmed' }, TOPICS.proposal.papers[1]] },

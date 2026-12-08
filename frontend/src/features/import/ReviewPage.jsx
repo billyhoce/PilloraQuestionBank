@@ -219,6 +219,10 @@ export default function ReviewPage() {
       // The sidebar's details too (best effort, as ever), so a reload of the step keeps them.
       const details = Promise.resolve(api.import.savePaperMetadata(jobId, paper.key, metadataBody(metadata))).catch(() => {})
       await Promise.all([saveAll(), details])
+      // The server dropped the entries those edits undid (boxes changed, a new subject or
+      // stream): the step opens with what it kept.
+      const { topic_drafts: kept } = await api.import.review(jobId)
+      main.setTopicDrafts(() => kept ?? {})
     } catch (e) {
       setConfirmError(e.message)
       return
@@ -365,6 +369,8 @@ export default function ReviewPage() {
         header={(
           <div className="flex flex-col gap-1 text-sm">
             <Link to="/admin/import/review" className="text-blue-600 hover:underline">← Review queue</Link>
+            {/* The boxes and details again; topics already entered stay unless those edits undo them. */}
+            <Link to={`?paper=${encodeURIComponent(paper.key)}`} className="text-blue-600 hover:underline">← Back to boxes</Link>
             <span className="text-gray-600 break-all">{review.filename} · {paperTitle(paper, paperIdx)}</span>
           </div>
         )}

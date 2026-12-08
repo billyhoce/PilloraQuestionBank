@@ -174,13 +174,16 @@ def learn_school_alias(db: Session, job: IngestJob, key: str, school_id: int | N
 
 def set_metadata(db: Session, job: IngestJob, key: str, metadata: dict, source: str = "admin") -> IngestPaper | None:
     """Store ``metadata`` (the seven fields, plus ``new_school_name`` for a school not in the list
-    yet) on the paper's row. ``source`` becomes ``admin`` only if a value actually changed. Does not
-    commit. Returns None for an unknown key."""
+    yet) on the paper's row. ``source`` becomes ``admin`` only if a value actually changed. A new
+    subject or stream clears the paper's topic draft: its topics belong to the old one (#102). Does
+    not commit. Returns None for an unknown key."""
     row = _row_or_sync(db, job, key)
     if row is None:
         return None
     new = _clean(metadata)
     new.update(_school_fields(db, metadata, new["school_id"]))
+    if (row.subject_id, row.stream_id) != (new["subject_id"], new["stream_id"]):
+        row.topic_draft = None
     if any(getattr(row, f) != v for f, v in new.items()):
         for f, v in new.items():
             setattr(row, f, v)

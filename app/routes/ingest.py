@@ -61,7 +61,7 @@ from app.services.ingest_review import (
 )
 from app.services.paper_admin import school_level_conflict
 from app.services.question_parts import scoped_topic_ids, set_question_parts, validate_parts
-from app.services.topic_draft import save_question_draft, topic_drafts
+from app.services.topic_draft import reconcile_topic_drafts, save_question_draft, topic_drafts
 from app.storage.object_store import ObjectStore
 from app.storage.s3_client import delete_object, get_presigned_url
 
@@ -641,6 +641,7 @@ def save_proposal(
         raise HTTPException(status_code=409, detail="This job has no proposal to edit yet")
     except ProposalEditError as e:
         raise HTTPException(status_code=422, detail=str(e))
+    reconcile_topic_drafts(db, job)  # entries of questions whose boxes changed are labelled again (#102)
     add_event(db, job.id, "proposal_edited", actor_user_id=current_user.id)
     db.commit()
     log_job_event(job.id, "review edits saved")
