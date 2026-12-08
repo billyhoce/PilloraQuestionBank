@@ -53,6 +53,8 @@ flowchart LR
 | `app/main.py` | App setup: router registration, `/api/health`, request-id middleware, DB-unavailable handler |
 | `app/routes/` | HTTP endpoints only, one module per area: `auth`, `users`, `reference`, `questions`, `generate`, `generation_config`, `site_config`, `ingest` (manual + auto import), `papers` (papers editor) |
 | `app/services/` | Business logic shared by routes: auth/OAuth, premium policy, question query + serialization, question parts, paper selection, generation config, site config + About sanitizer, manual import, paper edits, ingest jobs/review/confirm/matching/answer mapping/events |
+| `app/services/ai_labelling.py` | The AI labelling core every labelling route shares: question images + subject and stream in, suggested parts out, failures mapped to one error per HTTP status |
+| `app/services/topic_draft.py`, `app/services/topic_step.py` | A pending auto-import paper's topic draft: its entries, everything that invalidates them, and the checks at confirm; the topic step's actions (save a question's entry, AI-label a question) |
 | `app/schemas/` | Pydantic request/response models |
 | `app/models/orm.py` | SQLAlchemy models for every table |
 | `app/db.py`, `app/deps.py` | DB engine/session; injectable outbound I/O (S3, Claude, pipeline runner) |

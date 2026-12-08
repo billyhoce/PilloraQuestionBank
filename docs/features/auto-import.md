@@ -6,7 +6,7 @@ attaches every proposed paper.
 
 **Code:** `app/routes/ingest.py`, `app/services/ingest_jobs.py`, `app/services/ingest_review.py`,
 `app/services/ingest_confirm.py`, `app/services/ingest_papers.py`, `app/services/ingest_events.py`,
-`app/services/topic_draft.py`,
+`app/services/topic_draft.py`, `app/services/topic_step.py`,
 `app/worker/` (`main.py`, `store.py`, `edges.py`, `sweep.py`, `reconcile.py`), `app/ai/job_cost.py`,
 `app/storage/`, `frontend/src/features/import/` (`AutoImport.jsx`, `UploadQueue.jsx`,
 `PdfDropZone.jsx`, `JobHistory.jsx`, `JobDetail.jsx`, `JobCost.jsx`, `costFormat.js`, `ReviewQueuePage.jsx`, `queueGroups.js`,
@@ -115,6 +115,8 @@ stateDiagram-v2
 - Saved review edits are discarded when a Retry produces a different proposal (they were drawn on
   the old one), and every paper's topic draft with them; if the regenerated proposal is identical,
   the edits and drafts are kept. Drafts never block a Retry: their papers are still undecided.
+- A Retry also reads each cover again: a pending paper whose details the admin never edited takes
+  the new reading, and loses its topic draft if that changes its subject or stream.
 
 ### Cancel
 
@@ -196,7 +198,7 @@ import, or Manual import when one is in progress in this tab.
 - Every job, settled ones included, newest first: filename, status, failure reason, created time,
   age badge, Claude cost, and **Review** (`review_ready`), **Retry** (a failed or blocked task to reopen),
   **Cancel** where allowed.
-- "N with topics in progress" under the status when undecided papers have a saved
+- "N with topics in progress" under the status when undecided question papers have a saved
   [topic draft](#topic-step); nothing when none.
 - **Age badge** on unsettled jobs: "waiting N days" / "waiting today" since upload; amber after
   **14 days**.
@@ -344,7 +346,8 @@ Shown for question papers (an answer-only paper gets only the Pairing block and 
 paper**).
 
 - Subject, stream, level, school, exam type, year, paper number and **Premium** (ticked by
-  default), pre-filled from the metadata read from that paper's cover.
+  default), pre-filled from the metadata read from that paper's cover. A stream and a level of
+  different school levels are refused when saved (as Confirm refuses them).
 - **School** is a type-to-search box:
   - when the cover named a school that matches none, it is shown in amber as "*Name* — not in the
     list", the closest existing names (by spelling likeness) are listed first, and **Next: topics**
@@ -360,10 +363,11 @@ paper**).
   "Not this one", a suggestion's **Pair** / **Not a pair**): [qa-pairing.md](./qa-pairing.md). An
   unlinked paper with no answers also offers **This is an answer booklet** (and an answer-only one
   **This is a question booklet**).
-- Sidebar edits save in the background (800 ms debounce) while the paper is pending, and re-run
-  matching; **Next: topics** saves them too. Best effort: Confirm sends the final values anyway.
-- The page pre-fills a paper from the details saved this way when there are any (so a reload keeps
-  them), else from its cover. **Premium** is not saved before Confirm: a reload sets it back to ticked.
+- Sidebar edits, **Premium** included, save in the background (800 ms debounce) while the paper is
+  pending, and re-run matching. Best effort: a refused background save says nothing; **Next:
+  topics** saves them again and stops on a refusal.
+- The page pre-fills a paper from the details saved this way when there are any (so a reload, e.g.
+  of the topic step, keeps them and the Premium choice), else from its cover.
 
 ### Topic step
 
@@ -371,7 +375,9 @@ The last step of reviewing a question paper, before Confirm. The paper is still 
 is in the bank, no outcome is recorded, the job stays `review_ready` and keeps its S3 files.
 
 - **Next: topics** saves waiting box edits (both booklets of a pair) and the sidebar's details, then
-  opens the step at `?paper=<key>&step=topics` with the topic draft as the server now has it.
+  opens the step at `?paper=<key>&step=topics` with the topic draft as the server now has it. If a
+  save fails (e.g. a stream and a level of different school levels) the step does not open and the
+  sidebar shows why, so the conflict Confirm would refuse surfaces before any topic work.
 - Each question shows its question boxes cropped from the review page images beside the
   [Parts editor](./ai-labelling.md#review-and-save) and topic picker (inline topic creation, red
   deleted-topic chips).
@@ -379,6 +385,10 @@ is in the bank, no outcome is recorded, the job stays `review_ready` and keeps i
   AI when the step opens (Labeling… / Suggested / error, with **Re-run AI** / **Retry**); the server
   keeps the suggestion in the draft before answering, so leaving mid-labelling loses nothing and
   pays for nothing twice ([ai-labelling.md](./ai-labelling.md#when-it-runs)).
+  - A suggestion the server did not keep because the entry is the admin's is applied only on
+    **Re-run AI**, and saved at once as the admin's.
+  - One labelled from boxes, or for a subject or stream, that changed meanwhile is discarded; a
+    question still without an entry is labelled again.
 - Every edit saves that question's draft entry 800 ms after the last change, and when the page is
   left; the header shows Saving… / Saved / Not saved (with the reason). Coming back by any route
   (refresh, review queue, shared link) shows every question as it was left.
@@ -399,8 +409,10 @@ is in the bank, no outcome is recorded, the job stays `review_ready` and keeps i
   - saved box edits drop the entries of questions that are gone (merged, deleted, renumbered away)
     or whose question boxes changed, so those are labelled again; untouched questions keep theirs.
     Answer-box edits keep every entry.
-  - a saved change of the paper's **subject or stream** clears the whole draft; the other details
-    leave it alone.
+  - a saved change of the paper's **subject or stream** clears the whole draft, whoever makes it
+    (the sidebar, or a Retry re-reading the cover); the other details leave it alone.
+  - switching the paper's role (**This is an answer booklet** / **This is a question booklet**)
+    clears its draft: its boxes change sides, and an answer-only paper has no topics.
 
 ## Deciding each paper
 

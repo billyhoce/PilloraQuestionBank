@@ -114,6 +114,11 @@ marks for every question of a paper. In auto import it is the last step of revie
 paper: the paper is still pending (unfinished review) until the admin confirms from it. In manual
 import it follows the confirm.
 
+**Topic step** — The last step of reviewing a question paper in auto import, after its boxes and
+details: each question's images beside its parts, topics and marks, which the AI suggests and the
+admin corrects. The paper is confirmed from here; leaving it keeps the work, and coming back picks
+up where the admin stopped.
+
 **Topic draft** — The parts, topics and marks saved for each question of a pending auto-import paper
 during topic review, AI suggestion or admin edit alike. It becomes the questions' parts when the
 paper is confirmed, and is discarded with the paper's other review edits.

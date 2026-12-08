@@ -10,15 +10,13 @@ import MatchDialog from './MatchDialog'
 import useReviewQueue from './useReviewQueue'
 import { groupJobs, jobRole, suggestedPairs } from './queueGroups'
 import { describeMetadata, matchState, mayBeAnswers, needsPartner, topicsInProgress } from './reviewQueueText'
+import { reviewUrl } from './reviewUrl'
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 const TONE = { green: 'text-green-700', amber: 'text-amber-700' }
 const OUTCOME = { confirmed: 'Confirmed', skipped: 'Skipped', attached: 'Attached' }
 const smallBtn = 'ml-2 rounded border px-1.5 py-0.5 disabled:opacity-50'
-
-const reviewUrl = (jobId, key, topics = false) =>
-  `/admin/import/jobs/${jobId}/review${key ? `?paper=${encodeURIComponent(key)}${topics ? '&step=topics' : ''}` : ''}`
 
 // Where a card's Review opens: a pair's question paper, else the job's first paper with topics in
 // progress, on its topic step when it has them; else the review page's own first undecided paper.

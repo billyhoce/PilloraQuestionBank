@@ -5,6 +5,7 @@ import ErrorBanner from '../../components/ErrorBanner'
 import Spinner from '../../components/Spinner'
 import { partlyAnsweredWarning } from './answerCoverage'
 import { answersOn, startMapping } from './answerMapping'
+import { AUTOSAVE_DELAY_MS, SAVE_LABEL } from './autosave'
 import { startManualImport } from './manualHandoff'
 import MetadataSidebar from './MetadataSidebar'
 import PairingBlock from './PairingBlock'
@@ -12,6 +13,7 @@ import { isAnswerOnly, metadataBody, needsPartner, pairingState } from './pairin
 import PaperEditor from './PaperEditor'
 import { groupJobs } from './queueGroups'
 import RectPreview from './RectPreview'
+import { reviewUrl } from './reviewUrl'
 import TopicStep from './TopicStep'
 import { emptyMetadata, isMetadataComplete, mergeSuggested, useReferenceData } from './importMetadata'
 import useJobReview from './useJobReview'
@@ -22,8 +24,6 @@ function paperTitle(paper, i) {
 
 // A linked partner's file: "this file" when it is in the same booklet (#90).
 const fileName = (link, jobId) => (link.job_id === jobId ? 'this file' : link.filename)
-
-const reviewUrl = (jobId, key) => `/admin/import/jobs/${jobId}/review${key ? `?paper=${encodeURIComponent(key)}` : ''}`
 
 // After a confirm of a linked pair: which answers came in, and which matched no question.
 function AnswersOutcome({ answersFrom, unmatched, jobId }) {
@@ -43,7 +43,10 @@ function AnswersOutcome({ answersFrom, unmatched, jobId }) {
   )
 }
 
-const SAVE_LABEL = { saving: 'Saving…', saved: 'Saved', error: 'Not saved' }
+// The sidebar's details as the metadata routes take them, with the premium choice (kept on the
+// paper so a reload of the topic step keeps it).
+const detailsBody = m => ({ ...metadataBody(m), is_premium: m.is_premium })
+
 // Two jobs saving at once (a paired review) show the state that most needs attention.
 const worstSave = (...states) => ['error', 'saving', 'saved'].find(s => states.includes(s)) ?? 'idle'
 
@@ -161,15 +164,16 @@ export default function ReviewPage() {
   const nextUrl = nextGroup && (nextGroup.pair ? reviewUrl(nextGroup.pair.jobId, nextGroup.pair.key) : reviewUrl(nextGroup.jobs[0].id))
 
   // The sidebar's edits are mirrored to the server (debounced, one timer per paper) so the paper's
-  // ingest_paper row stays current. Best effort: confirm sends the final metadata regardless.
+  // ingest_paper row stays current. Best effort: Next: topics saves them again and stops on a
+  // refusal, and confirm sends the final metadata regardless.
   const metaTimers = useRef({})
   const queueMetadataSave = (key, m) => {
     if (!key) return
     clearTimeout(metaTimers.current[key])
     metaTimers.current[key] = setTimeout(() => {
       delete metaTimers.current[key]
-      api.import.savePaperMetadata(jobId, key, metadataBody(m)).catch(() => {})
-    }, 800)
+      api.import.savePaperMetadata(jobId, key, detailsBody(m)).catch(() => {})
+    }, AUTOSAVE_DELAY_MS)
   }
   const dropMetadataSave = key => {
     clearTimeout(metaTimers.current[key])
@@ -182,7 +186,10 @@ export default function ReviewPage() {
   // (e.g. on the topic step) confirms with what was entered.
   const saved = review?.saved_metadata?.[paper?.key]
   const metadata = metadataEdits[paper?.key] ?? (saved
-    ? { ...mergeSuggested(emptyMetadata, saved), new_school_name: saved.new_school_name ?? null }
+    ? {
+        ...mergeSuggested(emptyMetadata, saved), new_school_name: saved.new_school_name ?? null,
+        ...(saved.is_premium != null && { is_premium: saved.is_premium }),
+      }
     : mergeSuggested(emptyMetadata, review?.paper_metadata?.[paper?.key] ?? review?.filename_metadata ?? {}))
   const setMetadata = m => {
     const key = paper?.key
@@ -211,14 +218,14 @@ export default function ReviewPage() {
   }
 
   // Next: topics: the boxes are saved first (the topics are labelled from them), then the step
-  // opens at its own URL, so a reload or a shared link comes back to it.
+  // opens at its own URL, so a reload or a shared link comes back to it. The sidebar's details are
+  // saved too, so a reload of the step keeps them; a refusal (e.g. a stream and a level of different
+  // school levels) keeps the admin here with the reason, before any topic work.
   async function openTopics() {
     dropMetadataSave(paper.key)
     setConfirmError(null)
     try {
-      // The sidebar's details too (best effort, as ever), so a reload of the step keeps them.
-      const details = Promise.resolve(api.import.savePaperMetadata(jobId, paper.key, metadataBody(metadata))).catch(() => {})
-      await Promise.all([saveAll(), details])
+      await Promise.all([saveAll(), api.import.savePaperMetadata(jobId, paper.key, detailsBody(metadata))])
       // The server dropped the entries those edits undid (boxes changed, a new subject or
       // stream): the step opens with what it kept.
       const { topic_drafts: kept } = await api.import.review(jobId)

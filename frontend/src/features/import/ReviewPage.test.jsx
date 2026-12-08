@@ -604,7 +604,7 @@ describe('ReviewPage', () => {
       fireEvent.change(paperNo, { target: { value: '2' } })
       expect(api.import.savePaperMetadata).not.toHaveBeenCalled()
       await waitFor(() => expect(api.import.savePaperMetadata).toHaveBeenCalledTimes(1), { timeout: 3000 })
-      expect(api.import.savePaperMetadata).toHaveBeenCalledWith('j1', 'q1', { ...FILLED, paper_number: '2' })
+      expect(api.import.savePaperMetadata).toHaveBeenCalledWith('j1', 'q1', { ...FILLED, paper_number: '2', is_premium: true })
     })
 
     it('skipping the last undecided paper leaves for the review queue', async () => {
@@ -968,6 +968,7 @@ describe('ReviewPage: the topic step', () => {
     api.topics.list.mockResolvedValue(TOPIC_LIST)
     api.import.saveTopicDraft.mockResolvedValue({})
     api.import.saveProposal.mockResolvedValue({ saved: true })
+    api.import.savePaperMetadata.mockResolvedValue({ saved: true })
   })
 
   it('Next: topics opens the topic step at its own URL, with each question’s images, without confirming', async () => {
@@ -993,6 +994,35 @@ describe('ReviewPage: the topic step', () => {
     const q2 = screen.getByRole('region', { name: 'Question 2' })
     expect(within(q2).getByLabelText('Part 1 label')).toHaveValue('')
     expect(api.import.saveTopicDraft).not.toHaveBeenCalled()
+  })
+
+  it('Next: topics saves the details with the premium choice before opening the step', async () => {
+    renderAt('/admin/import/jobs/j1/review')
+    const next = await screen.findByRole('button', { name: /Next: topics/ })
+    await userEvent.click(screen.getByRole('checkbox', { name: /premium/i }))
+    await waitFor(() => expect(next).toBeEnabled())
+    await userEvent.click(next)
+    await screen.findByRole('region', { name: 'Question 1' })
+    expect(api.import.savePaperMetadata).toHaveBeenLastCalledWith('j1', 'q1', expect.objectContaining({ ...FILLED, is_premium: false }))
+  })
+
+  it('stays on the boxes and shows why when the details cannot be saved', async () => {
+    api.import.savePaperMetadata.mockRejectedValue({ message: "Stream 'G3' and level 'Pri 5' belong to different school levels" })
+    renderAt('/admin/import/jobs/j1/review')
+    const next = await screen.findByRole('button', { name: /Next: topics/ })
+    await waitFor(() => expect(next).toBeEnabled())
+    await userEvent.click(next)
+    expect(await screen.findByText(/belong to different school levels/)).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Question 1' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('search')).not.toHaveTextContent('step=topics')
+  })
+
+  it('keeps the premium choice the admin saved across a reload of the step', async () => {
+    api.import.confirmJobPaper.mockResolvedValue({ paper_id: 7, job_status: 'review_ready', questions: [] })
+    api.import.review.mockResolvedValue({ ...TOPICS, saved_metadata: { q1: { ...FILLED, new_school_name: null, is_premium: false } } })
+    renderAt(TOPIC_URL)
+    await confirmOnTopicStep()
+    expect(api.import.confirmJobPaper).toHaveBeenCalledWith('j1', expect.objectContaining({ paper_label: 'q1', is_premium: false }))
   })
 
   it('pre-fills from the details the admin saved, not the cover', async () => {
@@ -1149,17 +1179,57 @@ describe('ReviewPage: the topic step', () => {
       await waitFor(() => expect(confirmButton()).toBeEnabled())
     })
 
-    it('Re-run AI replaces the question’s draft with the new suggestion', async () => {
+    it('Re-run AI replaces the question’s draft with the new suggestion, saved at once', async () => {
       api.import.review.mockResolvedValue(withDraft({ ...Q1_DRAFT, 2: entry([{ label: '', marks: 1, topic_assignments: [] }]) }))
       // The admin's entry is never overwritten by the label route itself: the page saves the suggestion.
-      api.import.labelTopicDraftQuestion.mockResolvedValue({ parts: [SUGGESTED], source: 'ai', saved: false })
+      api.import.labelTopicDraftQuestion.mockResolvedValue({ parts: [SUGGESTED], source: 'ai', saved: false, reason: 'admin' })
       renderAt(TOPIC_URL)
       const q1 = await screen.findByRole('region', { name: 'Question 1' })
       expect(api.import.labelTopicDraftQuestion).not.toHaveBeenCalled()
       await userEvent.click(within(q1).getByRole('button', { name: 'Re-run AI' }))
       await waitFor(() => expect(within(q1).getByLabelText('Part 1 label')).toHaveValue('(i)'))
       expect(api.import.labelTopicDraftQuestion).toHaveBeenCalledWith('j1', 'q1', 1, expect.anything())
-      await waitFor(() => expect(api.import.saveTopicDraft).toHaveBeenCalledWith('j1', 'q1', 1, [SUGGESTED]), { timeout: 3000 })
+      // Not after the edit debounce: leaving the step at once must not lose it.
+      expect(api.import.saveTopicDraft).toHaveBeenCalledWith('j1', 'q1', 1, [SUGGESTED])
+    })
+
+    it('leaves an entry the admin wrote meanwhile alone when the first labelling lands', async () => {
+      api.import.review.mockResolvedValue(withDraft(Q1_DRAFT))
+      api.import.labelTopicDraftQuestion.mockResolvedValue({ parts: [SUGGESTED], source: 'ai', saved: false, reason: 'admin' })
+      renderAt(TOPIC_URL)
+      const q2 = await screen.findByRole('region', { name: 'Question 2' })
+      await waitFor(() => expect(within(q2).queryByText(/Labeling/)).not.toBeInTheDocument())
+      expect(within(q2).getByLabelText('Part 1 label')).toHaveValue('')
+      expect(within(q2).queryByText('Suggested')).not.toBeInTheDocument()
+      expect(api.import.saveTopicDraft).not.toHaveBeenCalled()
+    })
+
+    it('discards a suggestion for boxes that changed meanwhile and labels the question again', async () => {
+      api.import.review.mockResolvedValue(withDraft(Q1_DRAFT))
+      api.import.labelTopicDraftQuestion
+        .mockResolvedValueOnce({ parts: [{ label: '(old)', marks: 9, topic_assignments: [] }], source: 'ai', saved: false, reason: 'stale' })
+        .mockResolvedValueOnce({ parts: [SUGGESTED], source: 'ai', saved: true, reason: null })
+      renderAt(TOPIC_URL)
+      const q2 = await screen.findByRole('region', { name: 'Question 2' })
+      expect(await within(q2).findByText('Suggested')).toBeInTheDocument()
+      expect(within(q2).getByLabelText('Part 1 label')).toHaveValue('(i)')
+      expect(api.import.labelTopicDraftQuestion).toHaveBeenCalledTimes(2)
+      expect(api.import.labelTopicDraftQuestion).toHaveBeenNthCalledWith(2, 'j1', 'q1', 2, expect.anything())
+      expect(api.import.saveTopicDraft).not.toHaveBeenCalled()
+    })
+
+    it('discards a stale suggestion for a question the admin has since edited, without labelling again', async () => {
+      let finish
+      api.import.review.mockResolvedValue(withDraft(Q1_DRAFT))
+      api.import.labelTopicDraftQuestion.mockReturnValue(new Promise(resolve => { finish = resolve }))
+      renderAt(TOPIC_URL)
+      const q2 = await screen.findByRole('region', { name: 'Question 2' })
+      await within(q2).findByText(/Labeling/)
+      fireEvent.change(within(q2).getByLabelText('Part 1 marks'), { target: { value: '6' } })
+      finish({ parts: [SUGGESTED], source: 'ai', saved: false, reason: 'stale' })
+      await waitFor(() => expect(confirmButton()).toBeEnabled())
+      expect(within(q2).getByLabelText('Part 1 marks')).toHaveValue(6)
+      expect(api.import.labelTopicDraftQuestion).toHaveBeenCalledTimes(1)
     })
 
     it('shows a failed labelling, and Retry labels the question again', async () => {

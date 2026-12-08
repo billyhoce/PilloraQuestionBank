@@ -7,7 +7,7 @@ Admins review and correct every suggestion before it is saved.
 **Code:** `app/ai/`, `app/services/ai_labelling.py`, `app/routes/ingest.py`, `app/services/question_parts.py`,
 `app/services/ingest_jobs.py`, `app/worker/edges.py`, `app/pdf/image_processing.py`,
 `frontend/src/features/import/TopicReview.jsx`, `frontend/src/features/import/TopicStep.jsx`,
-`app/services/topic_draft.py`, `app/services/ingest_review.py` (review-image crops),
+`app/services/topic_draft.py`, `app/services/topic_step.py`, `app/services/ingest_review.py` (review-image crops),
 `frontend/src/components/PartsEditor.jsx`,
 `frontend/src/features/import/topicUtils.js`, `frontend/src/features/import/TopicCombobox.jsx`,
 `frontend/src/hooks/useTopicList.js`, `frontend/src/features/papers/`
@@ -41,19 +41,19 @@ flowchart LR
   paper.
 - **Auto import:** topic review is the paper's **topic step**, the last step before it is confirmed
   ([auto-import.md](./auto-import.md#topic-step)); the paper is still pending and has no bank
-  questions yet. Each question starts from the paper's **topic draft** on the server:
+  questions yet. Each question starts from the paper's **topic draft**:
   - Only questions with **no draft entry** are labelled when the step opens; a refresh or a return
     never pays for a question twice.
-  - The call labels the question's **question boxes, cropped from the job's review page images**
-    (about 144 dpi), against the paper's **saved** subject + stream; it is refused while either is
-    unset, once the paper is decided, or when the job is not `review_ready`.
-  - The server **writes the suggestion to the draft (as `ai`) before answering**, so one that lands
-    after the admin refreshed or left is kept. It never overwrites an entry the admin wrote, and
-    keeps nothing when the question's boxes or the paper's subject or stream changed while Claude
-    worked; the suggestion is still returned.
-  - **Re-run AI** / **Retry** replaces that question's draft with the new suggestion (the page saves
-    it as the admin's when the server kept the admin's entry). An admin edit made while a question
-    is labelling wins over the suggestion.
+  - The question is labelled from its question boxes as shown on the review page, against the
+    paper's **saved** subject + stream; labelling is refused while either is unset or once the
+    paper is decided.
+  - A suggestion is **kept in the draft as the AI's** even if it lands after the admin left. It
+    never replaces an entry the admin wrote, and is dropped when the question's boxes or the
+    paper's subject or stream changed while it was being made (the question is then labelled again
+    if it still has no entry).
+  - **Re-run AI** / **Retry** replaces that question's draft with the new suggestion, the admin's
+    entry included (it then counts as the admin's). An admin edit made while a question is
+    labelling wins over the suggestion.
 - An answer-only paper is never confirmed as a paper, so it never reaches this step (its answers
   attach to a question paper — see [qa-pairing.md](./qa-pairing.md)).
 - **Manage Papers:** "Re-run AI" on a single question; and when an admin changes a paper's subject or
