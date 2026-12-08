@@ -1,14 +1,16 @@
 """The review page's read side: a job's proposal with page-image URLs, and the page-range
 hand-off to the manual import flow."""
 
+import io
 import math
 from typing import Any
 
 import fitz  # PyMuPDF
+from PIL import Image
 from question_extractor.config import ExtractConfig
 
 from app.models.orm import IngestJob
-from app.services.ingest_confirm import paper_key
+from app.services.ingest_confirm import ReviewActionError, paper_key
 from app.services.ingest_jobs import InvalidPdfError, job_prefix
 from app.storage.object_store import ObjectStore
 
@@ -72,6 +74,33 @@ def build_review(job: IngestJob, store: ObjectStore) -> dict[str, Any]:
         "filename_metadata": (job.report or {}).get("filename_metadata") or {},
         "proposal": {**proposal, "papers": papers},
     }
+
+
+def review_crops(job: IngestJob, paper: dict, rects: list[dict], store: ObjectStore) -> list[bytes]:
+    """Each of ``rects`` (PDF points, on ``paper``'s pages) cut from the job's review page image
+    (rendered at ``REVIEW_ZOOM``, about 144 dpi), as lossless PNG bytes, in order. A page whose
+    review image is missing raises ``ReviewActionError`` (409): labelling the other boxes alone
+    would miss part of the question."""
+    prefix = job_prefix(job.source_key)
+    pages = {p["page"]: p for p in paper.get("pages", [])}
+    images: dict[int, Image.Image] = {}
+    crops = []
+    for rect in rects:
+        n = rect["page"]
+        if n not in images:
+            image = (pages.get(n) or {}).get("image")
+            try:
+                images[n] = Image.open(io.BytesIO(store.get(prefix + image))).convert("RGB")
+            except Exception as e:
+                raise ReviewActionError(409, f"The review image of page {n} is missing") from e
+        img = images[n]
+        box = [round(rect[k] * REVIEW_ZOOM) for k in ("x0", "y0", "x1", "y1")]
+        left, top = max(0, min(box[0], box[2])), max(0, min(box[1], box[3]))
+        right, bottom = min(img.width, max(box[0], box[2])), min(img.height, max(box[1], box[3]))
+        buf = io.BytesIO()
+        img.crop((left, top, max(right, left + 1), max(bottom, top + 1))).save(buf, format="PNG")
+        crops.append(buf.getvalue())
+    return crops
 
 
 def extract_page_range(pdf_bytes: bytes, first_page: int, last_page: int) -> bytes:

@@ -57,11 +57,19 @@ from app.services.ingest_review import (
     PageRangeError,
     build_review,
     extract_page_range,
+    review_crops,
     save_edited_proposal,
 )
 from app.services.paper_admin import school_level_conflict
 from app.services.question_parts import scoped_topic_ids, set_question_parts, validate_parts
-from app.services.topic_draft import save_question_draft, topic_drafts
+from app.services.topic_draft import (
+    fingerprint,
+    keep_ai_suggestion,
+    parts_from_suggestion,
+    question_to_label,
+    save_question_draft,
+    topic_drafts,
+)
 from app.storage.object_store import ObjectStore
 from app.storage.s3_client import delete_object, get_presigned_url
 
@@ -960,6 +968,54 @@ def save_topic_draft(
         raise HTTPException(status_code=e.status, detail=e.message)
     db.commit()
     return entry
+
+
+@router.post("/jobs/{job_id}/papers/{paper_key}/topic-draft/{number}/ai")
+def label_topic_draft_question(
+    job_id: uuid.UUID,
+    paper_key: str,
+    number: int,
+    current_user=Depends(require_admin),
+    db: Session = Depends(get_db),
+    store: ObjectStore = Depends(get_object_store),
+    label_question=Depends(get_question_labeller),
+):
+    """AI labelling of one question of a pending paper on its topic step: its question boxes,
+    cropped from the review page images, labelled against the paper's saved subject + stream. The
+    suggestion is written to the topic draft (``ai``) before answering, so one that lands after the
+    admin left is kept, unless the entry is the admin's. Answers ``{parts, source, fingerprint,
+    saved}``; ``saved`` is false when the draft was left alone. Not a job event."""
+    job = _get_own_job(db, job_id, current_user)
+    ref = f"{paper_key} Q{number} of job {job.id}"
+    with Timer() as t_total:
+        try:
+            paper, question, subject_id, stream_id = question_to_label(db, job, paper_key, number)
+            db.commit()  # release the job's lock while Claude works
+            with Timer() as t_img:
+                images = [downscale_for_ai(c) for c in review_crops(job, paper, question["question_rects"], store)]
+        except ReviewActionError as e:
+            db.rollback()
+            raise HTTPException(status_code=e.status, detail=e.message)
+        try:
+            result = suggest_parts(
+                db, label_question, images, subject_id=subject_id, stream_id=stream_id, ref=ref,
+            )
+        except LabellingError as e:
+            raise labelling_http_error(e, ref)
+        try:
+            entry, saved = keep_ai_suggestion(
+                db, job, paper_key, number, parts_from_suggestion(result.parts), fingerprint(question)
+            )
+        except ReviewActionError as e:
+            db.rollback()
+            raise HTTPException(status_code=e.status, detail=e.message)
+        db.commit()
+    log_event(
+        f"AI labelled {ref} ({len(images)} box(es)) in {t_total.elapsed:.1f}s: "
+        f"images {t_img.elapsed:.2f}s, Claude {result.label_seconds:.1f}s"
+        f"{'' if saved else ', draft left as it was'}"
+    )
+    return {**entry, "saved": saved}
 
 
 class JobSkipIn(BaseModel):

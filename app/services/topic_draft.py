@@ -61,16 +61,68 @@ def _open_question_paper(db: Session, job: IngestJob, key: str) -> tuple[IngestP
     return row, paper
 
 
+def _paper_question(paper: dict, key: str, number: int) -> dict:
+    question = next((q for q in paper.get("questions", []) if q["number"] == number), None)
+    if question is None:
+        raise ReviewActionError(404, f"Paper {key!r} has no question {number}")
+    return question
+
+
 def save_question_draft(db: Session, job: IngestJob, key: str, number: int, parts: list[dict]) -> dict:
     """Replace question ``number``'s entry in paper ``key``'s topic draft with ``parts``, marked
     ``admin`` (last write wins). Does not commit. Returns the entry."""
     row, paper = _open_question_paper(db, job, key)
-    question = next((q for q in paper.get("questions", []) if q["number"] == number), None)
-    if question is None:
-        raise ReviewActionError(404, f"Paper {key!r} has no question {number}")
+    question = _paper_question(paper, key, number)
     entry = {"parts": parts, "source": "admin", "fingerprint": fingerprint(question)}
     row.topic_draft = {**(row.topic_draft or {}), str(number): entry}  # a new dict: JSON is not tracked in place
     return entry
+
+
+def question_to_label(db: Session, job: IngestJob, key: str, number: int) -> tuple[dict, dict, int, int]:
+    """What AI labelling of question ``number`` of pending paper ``key`` needs: ``(paper,
+    question, subject_id, stream_id)``, the subject and stream being the paper's saved ones (422
+    when either is unset). Locks the job: the caller ends the transaction before calling Claude."""
+    row, paper = _open_question_paper(db, job, key)
+    question = _paper_question(paper, key, number)
+    if row.subject_id is None or row.stream_id is None:
+        raise ReviewActionError(422, "Set the paper's subject and stream before labelling its topics")
+    return paper, question, row.subject_id, row.stream_id
+
+
+def parts_from_suggestion(parts: list[dict]) -> list[dict]:
+    """The labeller's parts (``selections``: one ``{topic_id, subtopic_id}`` each, ``subtopic_id``
+    null for a bare topic) in the shape the topic draft holds them (``topic_assignments``). A topic
+    picked both bare and through a subtopic keeps the subtopic only, as the Parts editor saves it."""
+    out = []
+    for p in parts:
+        by_topic: dict[int, list[dict]] = {}
+        for sel in p.get("selections") or []:
+            subtopics = by_topic.setdefault(sel["topic_id"], [])
+            if sel.get("subtopic_id") is not None:
+                subtopics.append({"subtopic_id": sel["subtopic_id"]})
+        out.append({
+            "label": p.get("label") or "",
+            "marks": p.get("marks"),
+            "topic_assignments": [{"topic_id": t, "subtopics": subs} for t, subs in by_topic.items()],
+        })
+    return out
+
+
+def keep_ai_suggestion(
+    db: Session, job: IngestJob, key: str, number: int, parts: list[dict], labelled_fingerprint: str
+) -> tuple[dict, bool]:
+    """Write ``parts`` (the AI's suggestion for question ``number``, labelled from boxes with
+    ``labelled_fingerprint``) as that question's topic draft entry, marked ``ai``, unless the entry
+    is the admin's (their edit wins) or the question's boxes changed while Claude worked. Does not
+    commit. Returns ``(entry, whether it was written)``."""
+    row, paper = _open_question_paper(db, job, key)
+    question = _paper_question(paper, key, number)
+    entry = {"parts": parts, "source": "ai", "fingerprint": labelled_fingerprint}
+    current = (row.topic_draft or {}).get(str(number))
+    if (current and current.get("source") == "admin") or fingerprint(question) != labelled_fingerprint:
+        return entry, False
+    row.topic_draft = {**(row.topic_draft or {}), str(number): entry}  # a new dict: JSON is not tracked in place
+    return entry, True
 
 
 def topic_drafts(db: Session, job: IngestJob) -> dict[str, dict]:
