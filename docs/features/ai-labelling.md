@@ -4,7 +4,7 @@ Claude (Haiku 4.5) suggests, per question, the split into printed parts with eac
 marks, and per paper, its metadata (school, year, subject, level, stream, exam type, paper number).
 Admins review and correct every suggestion before it is saved.
 
-**Code:** `app/ai/`, `app/routes/ingest.py`, `app/services/question_parts.py`,
+**Code:** `app/ai/`, `app/services/ai_labelling.py`, `app/routes/ingest.py`, `app/services/question_parts.py`,
 `app/services/ingest_jobs.py`, `app/worker/edges.py`, `app/pdf/image_processing.py`,
 `frontend/src/features/import/TopicReview.jsx`, `frontend/src/components/PartsEditor.jsx`,
 `frontend/src/features/import/topicUtils.js`, `frontend/src/features/import/TopicCombobox.jsx`,

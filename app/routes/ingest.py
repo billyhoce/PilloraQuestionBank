@@ -1,13 +1,11 @@
 import uuid
 from typing import Literal, Optional
 
-import anthropic
 from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.ai.job_cost import costs_by_job, job_cost, monthly_spend
-from app.ai.topic_labeler import TruncatedResponseError
 from app.db import get_db
 from app.deps import (
     ImageFetcher,
@@ -18,9 +16,10 @@ from app.deps import (
 from app.log_context import set_context
 from app.services.ingest_events import add_event
 from app.logger import Timer, log, log_event, log_job_event
-from app.models.orm import INGEST_JOB_STATUSES, IngestJob, IngestPaper, Paper, Question, Topic
+from app.models.orm import INGEST_JOB_STATUSES, IngestJob, IngestPaper, Paper, Question
 from app.pdf.image_processing import downscale_for_ai
 from app.routes.auth import require_admin
+from app.services.ai_labelling import LabellingError, suggest_parts
 from app.services.ingest import confirm_import, delete_paper, upload_pages
 from app.services.answer_coverage import job_coverage
 from app.services.ingest_matching import match_info, match_row, reject_suggestion
@@ -207,6 +206,13 @@ def confirm(
     return _confirm_response(db, paper.id)
 
 
+def labelling_http_error(e: LabellingError, ref) -> HTTPException:
+    """Log a failed AI labelling call and answer it with the status and message the core mapped it
+    to. Shared by every route that labels a question."""
+    log.error("AI labelling of question %s %s: %s", ref, e.reason, e.__cause__ or e)
+    return HTTPException(status_code=e.status, detail=e.message)
+
+
 @router.post("/ai-topics", response_model=AiTopicsResponse)
 def ai_topics(
     payload: AiTopicsRequest,
@@ -232,25 +238,6 @@ def ai_topics(
             raise HTTPException(status_code=404, detail="Question not found")
 
         paper = question.paper
-        with Timer() as t_topics:
-            topics_orm = (
-                db.query(Topic)
-                .options(selectinload(Topic.subtopics))
-                .filter(Topic.subject_id == paper.subject_id, Topic.stream_id == paper.stream_id)
-                .order_by(Topic.topic_number)
-                .all()
-            )
-
-        topics = [
-            {
-                "id": t.id,
-                "name": t.name,
-                "topic_number": t.topic_number,
-                "subtopics": [{"id": s.id, "name": s.name} for s in t.subtopics],
-            }
-            for t in topics_orm
-        ]
-
         question_pages = [p for p in question.pages if p.page_type == "question"]
         n = len(question_pages)
 
@@ -269,33 +256,19 @@ def ai_topics(
             t_ds += _t.elapsed
 
         try:
-            with Timer() as t_label:
-                result = label_question(question, topics, image_bytes_list)
-        except TruncatedResponseError as e:
-            log.error("AI labelling of question %s was cut off: %s", payload.question_id, e)
-            raise HTTPException(
-                status_code=502,
-                detail="The AI response was cut off — please retry this question.",
+            result = suggest_parts(
+                db, label_question, image_bytes_list,
+                subject_id=paper.subject_id, stream_id=paper.stream_id, ref=question.id,
             )
-        except anthropic.RateLimitError as e:
-            log.error("AI labelling of question %s was rate limited: %s", payload.question_id, e)
-            raise HTTPException(
-                status_code=429,
-                detail="AI topic labeling is rate limited — please retry in a moment.",
-            )
-        except anthropic.APIError as e:
-            log.error("AI labelling of question %s failed: %s", payload.question_id, e)
-            raise HTTPException(
-                status_code=503,
-                detail="AI topic labeling is temporarily unavailable — please retry.",
-            )
+        except LabellingError as e:
+            raise labelling_http_error(e, payload.question_id)
 
     log_event(
         f"AI labelled question {payload.question_id} ({n} page(s)) in {t_total.elapsed:.1f}s: "
-        f"database {t_db.elapsed + t_topics.elapsed:.2f}s, images {t_s3:.2f}s, "
-        f"downscale {t_ds:.2f}s, Claude {t_label.elapsed:.1f}s"
+        f"database {t_db.elapsed + result.topics_seconds:.2f}s, images {t_s3:.2f}s, "
+        f"downscale {t_ds:.2f}s, Claude {result.label_seconds:.1f}s"
     )
-    return {"parts": result["parts"]}
+    return {"parts": result.parts}
 
 
 @router.post("/save-topics", status_code=201)
