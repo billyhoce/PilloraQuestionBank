@@ -368,15 +368,18 @@ is in the bank, no outcome is recorded, the job stays `review_ready` and keeps i
 - Each question shows its question boxes cropped from the review page images beside the
   [Parts editor](./ai-labelling.md#review-and-save) and topic picker (inline topic creation, red
   deleted-topic chips).
-- Each question starts from the paper's **topic draft**, or one blank part when it has none.
+- Each question starts from the paper's **topic draft**. A question with no entry is labelled by the
+  AI when the step opens (Labeling… / Suggested / error, with **Re-run AI** / **Retry**); the server
+  keeps the suggestion in the draft before answering, so leaving mid-labelling loses nothing and
+  pays for nothing twice ([ai-labelling.md](./ai-labelling.md#when-it-runs)).
 - Every edit saves that question's draft entry 800 ms after the last change, and when the page is
   left; the header shows Saving… / Saved / Not saved (with the reason). Coming back by any route
   (refresh, review queue, shared link) shows every question as it was left.
 - A draft is accepted only while the job is `review_ready` and the paper pending; the last save of a
   question wins (two tabs: no locking). Saving a draft is not a job event.
 - **Confirm paper** (**Confirm paper and answers** for a pair) saves any waiting draft edit first
-  (and confirms nothing if that save fails), then confirms the paper. It waits while a chip names a
-  deleted topic or the paper's details are incomplete.
+  (and confirms nothing if that save fails), then confirms the paper. It waits while any question
+  is labelling, a chip names a deleted topic or the paper's details are incomplete.
 - **← Review queue** leaves the step; the draft is kept.
 
 ## Deciding each paper

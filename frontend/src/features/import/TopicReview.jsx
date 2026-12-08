@@ -4,19 +4,10 @@ import Spinner from '../../components/Spinner'
 import ErrorBanner from '../../components/ErrorBanner'
 import PartsEditor from '../../components/PartsEditor'
 import useTopicList from '../../hooks/useTopicList'
-import { DELETED_TOPICS_SAVE_ERROR, emptyPart, partsFromApi, partsHaveMissingTopics, partsToPayload } from './topicUtils'
-
-const REQUEST_INTERVAL_MS = 1300
-
-function createRateLimitedQueue(intervalMs) {
-  let lastStart = 0
-  return (fn) => {
-    const now = Date.now()
-    const wait = Math.max(0, lastStart + intervalMs - now)
-    lastStart = now + wait
-    return new Promise((resolve) => setTimeout(resolve, wait)).then(fn)
-  }
-}
+import {
+  AI_REQUEST_INTERVAL_MS, DELETED_TOPICS_SAVE_ERROR, createRateLimitedQueue, emptyPart, partsFromApi,
+  partsHaveMissingTopics, partsToPayload,
+} from './topicUtils'
 
 
 export default function TopicReview({ paperId, questions, subjectId, streamId, onDone, onCancel, cancelLabel = 'Cancel import' }) {
@@ -29,7 +20,7 @@ export default function TopicReview({ paperId, questions, subjectId, streamId, o
   const [saveError, setSaveError] = useState(null)
   const [expandedImage, setExpandedImage] = useState(null)
 
-  const enqueue = useMemo(() => createRateLimitedQueue(REQUEST_INTERVAL_MS), [])
+  const enqueue = useMemo(() => createRateLimitedQueue(AI_REQUEST_INTERVAL_MS), [])
   const abortRef = useRef(null)
 
   const labelQuestion = useCallback(async (qid) => {

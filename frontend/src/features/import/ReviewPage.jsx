@@ -373,8 +373,8 @@ export default function ReviewPage() {
         confirming={confirming}
         error={confirmError}
         onConfirm={handleConfirmPaper}
-        onDraftChange={(number, parts) => main.setTopicDrafts(d => ({
-          ...d, [paper.key]: { ...d[paper.key], [number]: { ...d[paper.key]?.[number], parts, source: 'admin' } },
+        onDraftChange={(number, parts, source = 'admin') => main.setTopicDrafts(d => ({
+          ...d, [paper.key]: { ...d[paper.key], [number]: { ...d[paper.key]?.[number], parts, source } },
         }))}
       />
     )

@@ -1,3 +1,18 @@
+/** At most one AI labelling call starts per this interval (a paper's questions fan out). */
+export const AI_REQUEST_INTERVAL_MS = 1300
+
+/** A queue that starts each `fn` passed to it at least `intervalMs` after the previous one;
+ *  resolves with what `fn` resolves to. */
+export function createRateLimitedQueue(intervalMs) {
+  let lastStart = 0
+  return (fn) => {
+    const now = Date.now()
+    const wait = Math.max(0, lastStart + intervalMs - now)
+    lastStart = now + wait
+    return new Promise((resolve) => setTimeout(resolve, wait)).then(fn)
+  }
+}
+
 export function buildTopicLookup(topics) {
   const subtopicById = new Map()
   const topicById = new Map()

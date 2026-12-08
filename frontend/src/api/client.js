@@ -157,6 +157,11 @@ export const api = {
     // with `parts` (the save-topics parts shape) -> the stored entry { parts, source, fingerprint }.
     saveTopicDraft: (id, key, number, parts) =>
       request('PUT', `/api/import/jobs/${id}/papers/${encodeURIComponent(key)}/topic-draft/${number}`, { parts }),
+    // AI labelling of question `number` of paper `key` (its boxes cropped from the review images)
+    // -> { parts, source: 'ai', fingerprint, saved }. The server keeps the suggestion as the
+    // question's draft entry before answering, unless the entry is the admin's (`saved` false).
+    labelTopicDraftQuestion: (id, key, number, signal) =>
+      request('POST', `/api/import/jobs/${id}/papers/${encodeURIComponent(key)}/topic-draft/${number}/ai`, undefined, signal),
     // Attach an answer-only paper to an existing paper: { key, paper_id, mode? } -> { attached, unmatched, modes, job_status }.
     attachJobPaper: (id, payload) => request('POST', `/api/import/jobs/${id}/attach`, payload),
     // "Match this paper": the booklets paper `key` could be paired with, ranked against `query`

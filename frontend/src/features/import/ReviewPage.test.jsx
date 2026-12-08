@@ -10,13 +10,16 @@ vi.mock('../../api/client', () => ({
     import: {
       review: vi.fn(), savePaperMetadata: vi.fn(), manualPages: vi.fn(), saveProposal: vi.fn(),
       confirmJobPaper: vi.fn(), skipJobPaper: vi.fn(), attachJobPaper: vi.fn(), paperCandidates: vi.fn(), matchJobPaper: vi.fn(), unmatchJobPaper: vi.fn(), rejectProposedPaper: vi.fn(), answerMappingTable: vi.fn(), aiTopicsForQuestion: vi.fn(), saveTopics: vi.fn(),
-      switchPaperRole: vi.fn(), saveTopicDraft: vi.fn(),
+      switchPaperRole: vi.fn(), saveTopicDraft: vi.fn(), labelTopicDraftQuestion: vi.fn(),
     },
     subjects: { list: vi.fn() }, streams: { list: vi.fn() }, levels: { list: vi.fn() },
     schools: { list: vi.fn() }, examTypes: { list: vi.fn() }, schoolLevels: { list: vi.fn() },
     topics: { list: vi.fn() }, papers: { get: vi.fn(), list: vi.fn() },
   },
 }))
+
+// The topic step's AI calls start back to back here, not 1.3 s apart.
+vi.mock('./topicUtils', async importOriginal => ({ ...(await importOriginal()), AI_REQUEST_INTERVAL_MS: 0 }))
 
 // jsdom has no PointerEvent; without one fireEvent.pointer* drops clientX/clientY.
 if (!window.PointerEvent) {
@@ -52,9 +55,12 @@ const REVIEW = {
   },
 }
 
-// On the topic step (after Next: topics): its Confirm, once the confirm request is out.
+// On the topic step (after Next: topics): its Confirm, once labelling is done, and once the confirm
+// request is out.
 async function confirmOnTopicStep() {
-  await userEvent.click(await screen.findByRole('button', { name: /^Confirm paper/ }))
+  const button = await screen.findByRole('button', { name: /^Confirm paper/ })
+  await waitFor(() => expect(button).toBeEnabled())
+  await userEvent.click(button)
   await waitFor(() => expect(api.import.confirmJobPaper).toHaveBeenCalled())
 }
 
@@ -91,6 +97,7 @@ beforeEach(() => {
   api.topics.list.mockResolvedValue([])
   api.papers.list.mockResolvedValue({ total: 0, items: [] })
   api.import.paperCandidates.mockResolvedValue({ exact: [], best: [] })
+  api.import.labelTopicDraftQuestion.mockResolvedValue({ parts: [], source: 'ai', saved: true })
 })
 
 describe('ReviewPage', () => {
@@ -1049,6 +1056,82 @@ describe('ReviewPage: the topic step', () => {
     expect(screen.getByRole('button', { name: /^Confirm paper/ })).toBeDisabled()
     await userEvent.click(screen.getByRole('button', { name: 'Remove topic' }))
     expect(screen.getByRole('button', { name: /^Confirm paper/ })).toBeEnabled()
+  })
+
+  describe('AI labelling', () => {
+    const SUGGESTED = { label: '(i)', marks: 4, topic_assignments: [{ topic_id: 10, subtopics: [{ subtopic_id: 100 }] }] }
+    const Q1_DRAFT = { 1: entry([{ label: '(a)', marks: 2, topic_assignments: [] }]) }
+    const confirmButton = () => screen.getByRole('button', { name: /^Confirm paper/ })
+
+    it('labels only the questions without a draft entry and shows what the AI suggested', async () => {
+      api.import.review.mockResolvedValue(withDraft(Q1_DRAFT))
+      api.import.labelTopicDraftQuestion.mockResolvedValue({ parts: [SUGGESTED], source: 'ai', saved: true })
+      renderAt(TOPIC_URL)
+      const q2 = await screen.findByRole('region', { name: 'Question 2' })
+      await waitFor(() => expect(within(q2).getByLabelText('Part 1 label')).toHaveValue('(i)'))
+      expect(within(q2).getByLabelText('Part 1 marks')).toHaveValue(4)
+      expect(within(q2).getByText('Suggested')).toBeInTheDocument()
+      expect(await within(q2).findByText(/Linear equations/)).toBeInTheDocument()
+      expect(api.import.labelTopicDraftQuestion).toHaveBeenCalledTimes(1)
+      expect(api.import.labelTopicDraftQuestion).toHaveBeenCalledWith('j1', 'q1', 2, expect.anything())
+      const q1 = screen.getByRole('region', { name: 'Question 1' })
+      expect(within(q1).getByLabelText('Part 1 label')).toHaveValue('(a)')
+      expect(api.import.saveTopicDraft).not.toHaveBeenCalled()  // the server kept the suggestion already
+    })
+
+    it('holds Confirm while a question is labelling', async () => {
+      let finish
+      api.import.labelTopicDraftQuestion.mockReturnValue(new Promise(resolve => { finish = resolve }))
+      api.import.review.mockResolvedValue(withDraft(Q1_DRAFT))
+      renderAt(TOPIC_URL)
+      const q2 = await screen.findByRole('region', { name: 'Question 2' })
+      expect(await within(q2).findByText(/Labeling/)).toBeInTheDocument()
+      expect(confirmButton()).toBeDisabled()
+      finish({ parts: [SUGGESTED], source: 'ai', saved: true })
+      await waitFor(() => expect(confirmButton()).toBeEnabled())
+    })
+
+    it('Re-run AI replaces the question’s draft with the new suggestion', async () => {
+      api.import.review.mockResolvedValue(withDraft({ ...Q1_DRAFT, 2: entry([{ label: '', marks: 1, topic_assignments: [] }]) }))
+      // The admin's entry is never overwritten by the label route itself: the page saves the suggestion.
+      api.import.labelTopicDraftQuestion.mockResolvedValue({ parts: [SUGGESTED], source: 'ai', saved: false })
+      renderAt(TOPIC_URL)
+      const q1 = await screen.findByRole('region', { name: 'Question 1' })
+      expect(api.import.labelTopicDraftQuestion).not.toHaveBeenCalled()
+      await userEvent.click(within(q1).getByRole('button', { name: 'Re-run AI' }))
+      await waitFor(() => expect(within(q1).getByLabelText('Part 1 label')).toHaveValue('(i)'))
+      expect(api.import.labelTopicDraftQuestion).toHaveBeenCalledWith('j1', 'q1', 1, expect.anything())
+      await waitFor(() => expect(api.import.saveTopicDraft).toHaveBeenCalledWith('j1', 'q1', 1, [SUGGESTED]), { timeout: 3000 })
+    })
+
+    it('shows a failed labelling, and Retry labels the question again', async () => {
+      api.import.review.mockResolvedValue(withDraft(Q1_DRAFT))
+      api.import.labelTopicDraftQuestion
+        .mockRejectedValueOnce({ message: 'AI topic labeling is rate limited — please retry in a moment.' })
+        .mockResolvedValueOnce({ parts: [SUGGESTED], source: 'ai', saved: true })
+      renderAt(TOPIC_URL)
+      const q2 = await screen.findByRole('region', { name: 'Question 2' })
+      expect(await within(q2).findByText(/rate limited/)).toBeInTheDocument()
+      expect(confirmButton()).toBeEnabled()
+      await userEvent.click(within(q2).getByRole('button', { name: 'Retry' }))
+      expect(await within(q2).findByText('Suggested')).toBeInTheDocument()
+      expect(within(q2).getByLabelText('Part 1 label')).toHaveValue('(i)')
+      expect(api.import.labelTopicDraftQuestion).toHaveBeenCalledTimes(2)
+    })
+
+    it('keeps an edit made while the question was labelling', async () => {
+      let finish
+      api.import.labelTopicDraftQuestion.mockReturnValue(new Promise(resolve => { finish = resolve }))
+      api.import.review.mockResolvedValue(withDraft(Q1_DRAFT))
+      renderAt(TOPIC_URL)
+      const q2 = await screen.findByRole('region', { name: 'Question 2' })
+      await within(q2).findByText(/Labeling/)
+      fireEvent.change(within(q2).getByLabelText('Part 1 marks'), { target: { value: '6' } })
+      finish({ parts: [SUGGESTED], source: 'ai', saved: true })
+      await waitFor(() => expect(confirmButton()).toBeEnabled())
+      expect(within(q2).getByLabelText('Part 1 marks')).toHaveValue(6)
+      expect(within(q2).getByLabelText('Part 1 label')).toHaveValue('')
+    })
   })
 
   it('shows the server’s refusal of a confirm', async () => {
