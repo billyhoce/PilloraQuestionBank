@@ -110,7 +110,13 @@ See [features/reference-data.md](./features/reference-data.md) and
 [features/ai-labelling.md](./features/ai-labelling.md).
 
 **Topic review** — The import step where an admin checks and corrects the AI's parts, topics and
-marks for every question of a just-confirmed paper.
+marks for every question of a paper. In auto import it is the last step of reviewing a proposal
+paper: the paper is still pending (unfinished review) until the admin confirms from it. In manual
+import it follows the confirm.
+
+**Topic draft** — The parts, topics and marks saved for each question of a pending auto-import paper
+during topic review, AI suggestion or admin edit alike. It becomes the questions' parts when the
+paper is confirmed, and is discarded with the paper's other review edits.
 
 **Bare topic label** — A part labelled with a topic itself rather than any of its subtopics. Allowed
 whether or not the topic has subtopics; within one part, a label on any of the topic's subtopics
