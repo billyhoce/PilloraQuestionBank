@@ -1,13 +1,11 @@
 import uuid
 from typing import Literal, Optional
 
-import anthropic
 from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.ai.job_cost import costs_by_job, job_cost, monthly_spend
-from app.ai.topic_labeler import TruncatedResponseError
 from app.db import get_db
 from app.deps import (
     ImageFetcher,
@@ -18,9 +16,10 @@ from app.deps import (
 from app.log_context import set_context
 from app.services.ingest_events import add_event
 from app.logger import Timer, log, log_event, log_job_event
-from app.models.orm import INGEST_JOB_STATUSES, IngestJob, IngestPaper, Paper, Question, Topic
+from app.models.orm import INGEST_JOB_STATUSES, PART_LABEL_MAX, IngestJob, IngestPaper, Paper, Question
 from app.pdf.image_processing import downscale_for_ai
 from app.routes.auth import require_admin
+from app.services.ai_labelling import LabellingError, suggest_parts
 from app.services.ingest import confirm_import, delete_paper, upload_pages
 from app.services.answer_coverage import job_coverage
 from app.services.ingest_matching import match_info, match_row, reject_suggestion
@@ -30,6 +29,7 @@ from app.services.ingest_papers import (
     link_papers,
     paper_links,
     reject_proposed_paper,
+    saved_metadata,
     set_answer_map,
     set_metadata as set_paper_metadata,
     switch_role,
@@ -38,7 +38,7 @@ from app.services.ingest_papers import (
 )
 from app.services.answer_mapping import mapping_table
 from app.services.match_candidates import find_candidates
-from app.services.ingest_confirm import ReviewActionError, attach_answers, confirm_job_paper, skip_job_paper
+from app.services.ingest_confirm import attach_answers, confirm_job_paper, skip_job_paper
 from app.services.ingest_jobs import (
     InvalidPdfError,
     JobNotCancellableError,
@@ -61,6 +61,9 @@ from app.services.ingest_review import (
 )
 from app.services.paper_admin import school_level_conflict
 from app.services.question_parts import scoped_topic_ids, set_question_parts, validate_parts
+from app.services.review_errors import ReviewActionError
+from app.services.topic_draft import reconcile_topic_drafts, topic_drafts, topics_in_progress
+from app.services.topic_step import label_draft_question, save_question_draft
 from app.storage.object_store import ObjectStore
 from app.storage.s3_client import delete_object, get_presigned_url
 
@@ -131,7 +134,7 @@ class TopicAssignment(BaseModel):
 class PartIn(BaseModel):
     # Bounded to the width of question_part.label so an over-long label is
     # rejected with a 422 rather than silently truncated on the way in.
-    label: str = Field("", max_length=32)
+    label: str = Field("", max_length=PART_LABEL_MAX)
     marks: Optional[int] = None
     topic_assignments: list[TopicAssignment] = []
 
@@ -207,6 +210,13 @@ def confirm(
     return _confirm_response(db, paper.id)
 
 
+def labelling_http_error(e: LabellingError) -> HTTPException:
+    """Log a failed AI labelling call and answer it with the status and message the core mapped it
+    to. Shared by every route that labels a question."""
+    log.error("AI labelling of question %s %s: %s", e.log_name, e.reason, e.__cause__ or e)
+    return HTTPException(status_code=e.status, detail=e.message)
+
+
 @router.post("/ai-topics", response_model=AiTopicsResponse)
 def ai_topics(
     payload: AiTopicsRequest,
@@ -232,25 +242,6 @@ def ai_topics(
             raise HTTPException(status_code=404, detail="Question not found")
 
         paper = question.paper
-        with Timer() as t_topics:
-            topics_orm = (
-                db.query(Topic)
-                .options(selectinload(Topic.subtopics))
-                .filter(Topic.subject_id == paper.subject_id, Topic.stream_id == paper.stream_id)
-                .order_by(Topic.topic_number)
-                .all()
-            )
-
-        topics = [
-            {
-                "id": t.id,
-                "name": t.name,
-                "topic_number": t.topic_number,
-                "subtopics": [{"id": s.id, "name": s.name} for s in t.subtopics],
-            }
-            for t in topics_orm
-        ]
-
         question_pages = [p for p in question.pages if p.page_type == "question"]
         n = len(question_pages)
 
@@ -269,33 +260,19 @@ def ai_topics(
             t_ds += _t.elapsed
 
         try:
-            with Timer() as t_label:
-                result = label_question(question, topics, image_bytes_list)
-        except TruncatedResponseError as e:
-            log.error("AI labelling of question %s was cut off: %s", payload.question_id, e)
-            raise HTTPException(
-                status_code=502,
-                detail="The AI response was cut off — please retry this question.",
+            result = suggest_parts(
+                db, label_question, image_bytes_list,
+                subject_id=paper.subject_id, stream_id=paper.stream_id, log_name=question.id,
             )
-        except anthropic.RateLimitError as e:
-            log.error("AI labelling of question %s was rate limited: %s", payload.question_id, e)
-            raise HTTPException(
-                status_code=429,
-                detail="AI topic labeling is rate limited — please retry in a moment.",
-            )
-        except anthropic.APIError as e:
-            log.error("AI labelling of question %s failed: %s", payload.question_id, e)
-            raise HTTPException(
-                status_code=503,
-                detail="AI topic labeling is temporarily unavailable — please retry.",
-            )
+        except LabellingError as e:
+            raise labelling_http_error(e)
 
     log_event(
         f"AI labelled question {payload.question_id} ({n} page(s)) in {t_total.elapsed:.1f}s: "
-        f"database {t_db.elapsed + t_topics.elapsed:.2f}s, images {t_s3:.2f}s, "
-        f"downscale {t_ds:.2f}s, Claude {t_label.elapsed:.1f}s"
+        f"database {t_db.elapsed + result.topics_seconds:.2f}s, images {t_s3:.2f}s, "
+        f"downscale {t_ds:.2f}s, Claude {result.label_seconds:.1f}s"
     )
-    return {"parts": result["parts"]}
+    return {"parts": result.parts}
 
 
 @router.post("/save-topics", status_code=201)
@@ -400,7 +377,8 @@ def _paper_summary(
     is the school name read from its cover (pre-fills the queue's "Match this paper" popup, #93).
     ``partner`` is the paper it is linked to and ``suggestion`` (answer-only) the question paper
     suggested for it, each ``{ingest_paper_id, job_id, filename, paper_key}``: the queue groups a
-    linked pair into one card and offers suggestions as "Looks like a pair"."""
+    linked pair into one card and offers suggestions as "Looks like a pair". ``topics_in_progress``
+    marks a pending question paper with a topic draft (it still counts as undecided)."""
     coverage = coverage or {"answer_coverage": "none", "unanswered": []}
     return {
         "id": row.id,
@@ -418,6 +396,7 @@ def _paper_summary(
         "linked": row.matched_ingest_paper_id is not None,
         "match_status": row.match_status,
         "match_note": row.match_note,
+        "topics_in_progress": topics_in_progress(row),
         "extracted_school": extracted_school,
         "partner": partner,
         "suggestion": suggestion,
@@ -639,7 +618,12 @@ def review_ingest_job(
         raise HTTPException(status_code=409, detail="This job has no proposal to review yet")
     # Papers linked to a paper of another job (by key), for the "linked to ..." note.
     # ``proposals``: automatic matches of answer-only papers to confirmed papers, by key (#83).
-    return {**review, "matches": paper_links(db, job), "proposals": match_info(db, job)}
+    # ``topic_drafts``: each pending paper's topic draft, by key (#100); ``saved_metadata``: the
+    # sidebar details the admin saved, by key, so a reload (e.g. on the topic step) keeps them.
+    return {
+        **review, "matches": paper_links(db, job), "proposals": match_info(db, job),
+        "topic_drafts": topic_drafts(db, job), "saved_metadata": saved_metadata(db, job),
+    }
 
 
 @router.put("/jobs/{job_id}/proposal")
@@ -661,6 +645,7 @@ def save_proposal(
         raise HTTPException(status_code=409, detail="This job has no proposal to edit yet")
     except ProposalEditError as e:
         raise HTTPException(status_code=422, detail=str(e))
+    reconcile_topic_drafts(db, job)  # entries of questions whose boxes changed are labelled again (#102)
     add_event(db, job.id, "proposal_edited", actor_user_id=current_user.id)
     db.commit()
     log_job_event(job.id, "review edits saved")
@@ -716,6 +701,8 @@ class PaperMetadataEditIn(BaseModel):
     exam_type_id: Optional[int] = None
     stream_id: Optional[int] = None
     paper_number: Optional[str] = None
+    # The sidebar's premium tick; omitted (null) leaves the saved choice as it is.
+    is_premium: Optional[bool] = None
 
 
 @router.put("/jobs/{job_id}/papers/{paper_key}/metadata")
@@ -727,10 +714,16 @@ def save_paper_metadata(
     db: Session = Depends(get_db),
 ):
     """Record the admin's edits to one paper's metadata on its ``ingest_paper`` row (source
-    ``admin`` when a value changed). Called as the admin edits the review sidebar."""
+    ``admin`` when a value changed). Called as the admin edits the review sidebar, and by Next:
+    topics. A stream and a level of different school levels are refused (422), as Confirm refuses
+    them, so the conflict shows before any topic work."""
     job = _get_own_job(db, job_id, current_user)
     if job.status != "review_ready":
         raise HTTPException(status_code=409, detail=f"A {job.status} job's metadata cannot be edited")
+    if payload.stream_id is not None and payload.level_id is not None:
+        conflict = school_level_conflict(db, payload.stream_id, payload.level_id)
+        if conflict:
+            raise HTTPException(status_code=422, detail=conflict)
     db.refresh(job, with_for_update=True)
     row = get_paper_row(db, job, paper_key) or (sync_job_papers(db, job) and get_paper_row(db, job, paper_key))
     if row is None:
@@ -957,6 +950,56 @@ def switch_job_paper_role(
     return {"role": row.role, **_match_state(db, job, paper_key)}
 
 
+class TopicDraftIn(BaseModel):
+    parts: list[PartIn] = []
+
+
+@router.put("/jobs/{job_id}/papers/{paper_key}/topic-draft/{number}")
+def save_topic_draft(
+    job_id: uuid.UUID,
+    paper_key: str,
+    number: int,
+    payload: TopicDraftIn,
+    current_user=Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """The topic step's autosave: replace question ``number``'s entry in the paper's topic draft
+    with these parts, marked ``admin`` (last write wins). Not a job event: it is too frequent."""
+    job = _get_own_job(db, job_id, current_user)
+    try:
+        entry = save_question_draft(db, job, paper_key, number, [p.model_dump() for p in payload.parts])
+    except ReviewActionError as e:
+        db.rollback()
+        raise HTTPException(status_code=e.status, detail=e.message)
+    db.commit()
+    return entry
+
+
+@router.post("/jobs/{job_id}/papers/{paper_key}/topic-draft/{number}/ai")
+def label_topic_draft_question(
+    job_id: uuid.UUID,
+    paper_key: str,
+    number: int,
+    current_user=Depends(require_admin),
+    db: Session = Depends(get_db),
+    store: ObjectStore = Depends(get_object_store),
+    label_question=Depends(get_question_labeller),
+):
+    """AI labelling of one question of a pending paper on its topic step, kept in the topic draft
+    (``ai``) unless the entry is the admin's or the question changed meanwhile. Answers ``{parts,
+    source, fingerprint, saved, reason}``; ``reason`` (``admin`` or ``stale``) says why ``saved`` is
+    false. See ``app.services.topic_step.label_draft_question``. Not a job event."""
+    job = _get_own_job(db, job_id, current_user)
+    try:
+        return label_draft_question(db, job, paper_key, number, store, label_question)
+    except ReviewActionError as e:
+        db.rollback()
+        raise HTTPException(status_code=e.status, detail=e.message)
+    except LabellingError as e:
+        db.rollback()
+        raise labelling_http_error(e)
+
+
 class JobSkipIn(BaseModel):
     paper_label: str
 
@@ -969,9 +1012,10 @@ def confirm_job(
     db: Session = Depends(get_db),
     store: ObjectStore = Depends(get_object_store),
 ):
-    """Confirm one proposed paper of a reviewed job: crop its rectangles from ``source.pdf``,
-    run ``confirm_import``, and answer like ``/confirm`` (plus ``job_status``) so the topic-review
-    step follows unchanged."""
+    """Confirm one proposed paper of a reviewed job from its topic step: crop its rectangles from
+    ``source.pdf``, run ``confirm_import`` with the parts from the paper's topic draft (a bad entry
+    refuses the whole confirm, 422), and answer like ``/confirm`` plus ``job_status`` and what came
+    of a linked pair's answers."""
     job = _get_own_job(db, job_id, current_user)
     conflict = school_level_conflict(db, payload.stream_id, payload.level_id)
     if conflict:

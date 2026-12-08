@@ -563,10 +563,24 @@ def get_topic(topic_id: int, db: Session = Depends(get_db)):
 
 @router.post("/topics", response_model=TopicResponse, status_code=201)
 def create_topic(payload: TopicRequest, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    """Create one topic (the topic picker's inline create). Names compare
+    case-insensitively, as in the Topics editor, and each clash is named."""
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Topic name cannot be empty")
+    if payload.topic_number < 1:
+        raise HTTPException(status_code=400, detail="Topic number must be at least 1")
+    siblings = db.query(Topic).filter(
+        Topic.subject_id == payload.subject_id, Topic.stream_id == payload.stream_id
+    ).all()
+    if any(t.name.lower() == name.lower() for t in siblings):
+        raise HTTPException(status_code=409, detail=f'A topic named "{name}" already exists')
+    if any(t.topic_number == payload.topic_number for t in siblings):
+        raise HTTPException(status_code=409, detail=f"Topic number {payload.topic_number} is already used")
     obj = Topic(
         subject_id=payload.subject_id,
         stream_id=payload.stream_id,
-        name=payload.name,
+        name=name,
         topic_number=payload.topic_number,
     )
     db.add(obj)
@@ -626,7 +640,17 @@ def get_subtopic(subtopic_id: int, db: Session = Depends(get_db)):
 
 @router.post("/subtopics", response_model=SubtopicResponse, status_code=201)
 def create_subtopic(payload: SubtopicRequest, db: Session = Depends(get_db), _: User = Depends(require_admin)):
-    obj = Subtopic(topic_id=payload.topic_id, name=payload.name)
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Subtopic name cannot be empty")
+    topic = db.get(Topic, payload.topic_id)
+    if topic is None:
+        _not_found("Topic")
+    if any(s.name.lower() == name.lower() for s in topic.subtopics):
+        raise HTTPException(
+            status_code=409, detail=f'A subtopic named "{name}" already exists under "{topic.name}"'
+        )
+    obj = Subtopic(topic_id=payload.topic_id, name=name)
     db.add(obj)
     try:
         db.flush()

@@ -2,7 +2,8 @@
 
 Signed-in users build a custom paper at `/generate` — picking questions by hand or auto-selecting
 them to a marks or question-count target — and download it as PDF (question paper, answer key, or
-both). Admins control every cover/header/footer field; everyone else gets the admin presets.
+both). Everyone gets the generation presets; admins may override each one per paper and pick any
+cover options.
 
 **Code:** `app/routes/generate.py`, `app/services/generate.py`, `app/services/premium.py`,
 `app/services/question_query.py`, `frontend/src/pages/GeneratePage.jsx`,
@@ -75,20 +76,24 @@ it (the results list and Select All honour it).
 | Cover page | **Include cover page** checkbox (on by default) | always included |
 | Title | configured titles + **Custom…** free text | must pick a configured title (first is default); dropdown disabled when none exist |
 | Subtitle 1 / 2 | free text | free text (placeholder hints from config) |
-| Cover letter body | rich-text editor, pre-filled from config | config preset |
-| Additional instructions | rich-text editor, pre-filled from config | config preset |
-| Header | rich-text editor, pre-filled from config | config preset |
-| Footer | rich-text editor, pre-filled from config | config preset |
+| Cover body | **Use preset** box (ticked); untick to override | config preset |
+| Additional instructions | **Use preset** box (ticked); untick to override | config preset |
+| Header | **Use preset** box (ticked); untick to override | config preset |
+| Footer | **Use preset** box (ticked); untick to override | config preset |
 
-- Admin edits apply to that generation only; they never change the config
+- Each admin preset field has its own **Use preset** box. Ticked, the saved preset applies; unticked,
+  a rich-text editor opens with the preset text for this paper's **override**. Until edited it follows
+  the current preset (including one just saved in Settings); re-ticking uses the preset again but
+  keeps the edits while the page is open.
+- Overrides apply to that generation only; the saved presets change only through **⚙ Settings**
   ([generation-config.md](./generation-config.md)).
 - The rich-text editor supports only paragraphs with **bold / italic / underline / link**.
 - Server-side rules (a hand-crafted request can't bypass them):
   - Non-admin: cover forced on; body, instructions, header and footer replaced by the presets; an
     unknown title is rejected; an empty title falls back to the first configured title; with no
     titles configured the cover is untitled.
-  - Admin: an omitted header falls back to the preset (so a client that never loaded the config still
-    gets the branding); an explicitly cleared header prints none.
+  - Admin: an omitted cover body, instructions, header or footer falls back to its preset (a ticked
+    **Use preset**); an explicitly empty override prints nothing.
 - If the config fails to load, the fields are left out and the server presets apply.
 - The cover's marks box is filled server-side with the selection's total marks.
 

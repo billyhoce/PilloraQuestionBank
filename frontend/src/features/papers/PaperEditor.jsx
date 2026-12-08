@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api } from '../../api/client'
 import Spinner from '../../components/Spinner'
@@ -6,7 +6,7 @@ import ErrorBanner from '../../components/ErrorBanner'
 import useRefs from './useRefs'
 import PaperMetadataBar from './PaperMetadataBar'
 import QuestionEditor from './QuestionEditor'
-import { buildTopicLookup } from '../import/topicUtils'
+import useTopicList from '../../hooks/useTopicList'
 
 const AI_INTERVAL_MS = 1300
 
@@ -28,7 +28,6 @@ export default function PaperEditor() {
   const [paper, setPaper] = useState(null)
   const [metadata, setMetadata] = useState(null)
   const [questions, setQuestions] = useState([])
-  const [topics, setTopics] = useState([])
   const [tags, setTags] = useState([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(null)
@@ -51,12 +50,9 @@ export default function PaperEditor() {
     }
   }
 
-  const lookup = useMemo(() => buildTopicLookup(topics), [topics])
+  // Follows the paper's subject and stream, so it reloads when the metadata changes.
+  const topicList = useTopicList(metadata?.subject_id, metadata?.stream_id)
   const enqueue = useRef(rateLimited(AI_INTERVAL_MS)).current
-
-  const loadTopics = useCallback((subjectId, streamId) => {
-    return api.topics.list(subjectId, streamId).then(setTopics).catch(() => setTopics([]))
-  }, [])
 
   useEffect(() => {
     api.tags.list().then(setTags).catch(() => setTags([]))
@@ -78,11 +74,10 @@ export default function PaperEditor() {
           paper_number: p.paper_number,
           is_premium: p.is_premium,
         })
-        return loadTopics(p.subject_id, p.stream_id)
       })
       .catch((e) => setLoadError(e.message))
       .finally(() => setLoading(false))
-  }, [id, loadTopics])
+  }, [id])
 
   async function handleSaveMetadata(draft, changed) {
     await api.papers.update(id, {
@@ -101,7 +96,6 @@ export default function PaperEditor() {
       setRelabelStatus('running')
       const fresh = await api.papers.get(id)
       setQuestions(fresh.questions)
-      await loadTopics(draft.subject_id, draft.stream_id)
       const seed = {}
       for (const q of fresh.questions) {
         try {
@@ -208,6 +202,10 @@ export default function PaperEditor() {
 
       <PaperMetadataBar metadata={metadata} refs={refs} onSave={handleSaveMetadata} />
 
+      {!topicList.topics && topicList.error && (
+        <div className="mb-4"><ErrorBanner message={`Topics: ${topicList.error}`} /></div>
+      )}
+
       {relabelStatus === 'running' && (
         <div className="mb-4 flex items-center gap-2 text-sm text-gray-600">
           <Spinner size="sm" /> Clearing topics and running AI labelling…
@@ -258,9 +256,8 @@ export default function PaperEditor() {
                     ref={setEditorRef(`q-${q.id}`)}
                     paperId={id}
                     question={seedQuestion}
-                    topics={topics}
+                    topicList={topicList}
                     tags={tags}
-                    lookup={lookup}
                     usedNumbers={questions.filter((o) => o.id !== q.id).map((o) => o.question_number)}
                     onSaved={handleQuestionSaved}
                     onDeleted={handleQuestionDeleted}
@@ -277,9 +274,8 @@ export default function PaperEditor() {
                   paperId={id}
                   isNew
                   question={d}
-                  topics={topics}
+                  topicList={topicList}
                   tags={tags}
-                  lookup={lookup}
                   usedNumbers={allNumbers}
                   onSaved={(serialized) => handleDraftSaved(d.tempId, serialized)}
                   onCancelNew={() => handleDraftCancel(d.tempId)}

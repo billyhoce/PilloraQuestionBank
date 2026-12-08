@@ -66,18 +66,19 @@ class GeneratePaperRequest(BaseModel):
     ``include_cover=True`` and replaces
     ``cover_body``/``additional_instructions``/``footer_text``/``header_text``
     with the admin-set generation config, and ``cover_title`` must be one of the
-    configured cover titles (see app/routes/generate.py). ``header_text`` is
-    optional even for admins: ``None`` (omitted) means "use the config preset",
-    while ``""`` is an explicit choice to print no header.
+    configured cover titles (see app/routes/generate.py). For admins each of
+    those four is optional: ``None`` (omitted) means "use the generation
+    preset", while ``""`` is an override that prints nothing.
     """
 
     question_ids: list[int] = Field(min_length=1)  # empty -> 422
     variant: Literal["question", "answer", "combined"] = "question"
-    additional_instructions: str = ""
-    footer_text: str = ""
-    header_text: str | None = None  # None -> fall back to the config preset
+    # None (omitted) -> the generation preset; "" -> print nothing.
+    additional_instructions: str | None = None
+    footer_text: str | None = None
+    header_text: str | None = None
     include_cover: bool = True
     cover_title: str = ""
     cover_subtitle1: str = ""
     cover_subtitle2: str = ""
-    cover_body: str = ""
+    cover_body: str | None = None

@@ -336,6 +336,10 @@ class QuestionPage(Base):
     question: Mapped[Question] = relationship(back_populates="pages")
 
 
+# The width of ``question_part.label``: a longer label is refused (422), never cut.
+PART_LABEL_MAX = 32
+
+
 class QuestionPart(Base):
     """One part of a question — "(a)", "(a)(i)", "(b)" — carrying its own
     topics/subtopics and its own marks.
@@ -358,7 +362,7 @@ class QuestionPart(Base):
         ForeignKey("question.id", ondelete="CASCADE"), nullable=False
     )
     part_order: Mapped[int] = mapped_column(Integer, nullable=False)
-    label: Mapped[str] = mapped_column(String(32), nullable=False, server_default="")
+    label: Mapped[str] = mapped_column(String(PART_LABEL_MAX), nullable=False, server_default="")
     marks: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     question: Mapped["Question"] = relationship(back_populates="parts")
@@ -539,6 +543,14 @@ class IngestPaper(Base):
     # from it, or a NULL map, goes onto the question with its number. Cleared whenever the link
     # changes (#92).
     answer_map: Mapped[dict | None] = mapped_column(_JSON, nullable=True)
+    # The topic draft (#100): a pending question paper's parts, topics and marks as its topic step
+    # has them, by question number (``{"3": {"parts": [...], "source": "ai" | "admin",
+    # "fingerprint": ...}}``); written to the questions when the paper is confirmed. See
+    # ``app/services/topic_draft.py``.
+    topic_draft: Mapped[dict | None] = mapped_column(_JSON, nullable=True)
+    # The premium choice from the review sidebar, saved with the other details so a reload of the
+    # topic step keeps it (NULL: not chosen yet; the sidebar starts premium).
+    is_premium: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     # Where the metadata came from: ``cover``, ``filename`` or ``admin`` (NULL: nothing known).
     metadata_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending", server_default="pending")

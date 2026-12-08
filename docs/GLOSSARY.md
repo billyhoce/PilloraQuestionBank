@@ -103,3 +103,41 @@ one review queue card and reviewed on one page.
 
 **Rejected pair** — A pair the admin turned down (Unmatch, "Not this one" or "Not a pair"); automatic matching
 never offers it again, but both papers stay free to match others.
+
+## Topics
+
+See [features/reference-data.md](./features/reference-data.md) and
+[features/ai-labelling.md](./features/ai-labelling.md).
+
+**Topic review** — The import step where an admin checks and corrects the AI's parts, topics and
+marks for every question of a paper. In auto import it is the last step of reviewing a proposal
+paper: the paper is still pending (unfinished review) until the admin confirms from it. In manual
+import it follows the confirm.
+
+**Topic step** — The last step of reviewing a question paper in auto import, after its boxes and
+details: each question's images beside its parts, topics and marks, which the AI suggests and the
+admin corrects. The paper is confirmed from here; leaving it keeps the work, and coming back picks
+up where the admin stopped.
+
+**Topic draft** — The parts, topics and marks saved for each question of a pending auto-import paper
+during topic review, AI suggestion or admin edit alike. It becomes the questions' parts when the
+paper is confirmed, and is discarded with the paper's other review edits.
+
+**Bare topic label** — A part labelled with a topic itself rather than any of its subtopics. Allowed
+whether or not the topic has subtopics; within one part, a label on any of the topic's subtopics
+absorbs the bare one.
+
+## Paper generation
+
+See [features/generation-config.md](./features/generation-config.md) and
+[features/paper-generation.md](./features/paper-generation.md).
+
+**Generation preset** — An admin-saved default for a generated paper's cover body, header, additional
+instructions or footer. Every non-admin paper prints the presets; an admin's paper uses each one
+unless overridden.
+
+**Override** — An admin's replacement for one generation preset on one paper only; the saved preset
+is unchanged. Empty is a valid override (prints nothing).
+
+**Cover title** — One of the admin-kept list of titles a non-admin must choose from for their cover;
+the first is the default. Admins may also type a custom title.

@@ -158,6 +158,39 @@ def test_create_topic_duplicate_name_same_subject_stream_returns_409(admin_clien
     assert resp.status_code == 409
 
 
+def _topic(rd, name, number):
+    return {"subject_id": rd["subject"].id, "stream_id": rd["stream"].id, "name": name, "topic_number": number}
+
+
+def test_create_topic_rejects_name_differing_only_in_case(admin_client, reference_data):
+    resp = admin_client.post("/api/topics", json=_topic(reference_data, "  algebra ", 50))
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == 'A topic named "algebra" already exists'
+
+
+def test_create_topic_rejects_a_used_number(admin_client, reference_data):
+    used = reference_data["topic"].topic_number
+    resp = admin_client.post("/api/topics", json=_topic(reference_data, "Probability", used))
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == f"Topic number {used} is already used"
+
+
+@pytest.mark.parametrize("name,number,detail", [
+    ("   ", 50, "Topic name cannot be empty"),
+    ("Probability", 0, "Topic number must be at least 1"),
+])
+def test_create_topic_rejects_blank_name_or_low_number(admin_client, reference_data, name, number, detail):
+    resp = admin_client.post("/api/topics", json=_topic(reference_data, name, number))
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == detail
+
+
+def test_create_topic_stores_trimmed_name(admin_client, reference_data):
+    resp = admin_client.post("/api/topics", json=_topic(reference_data, "  Probability ", 50))
+    assert resp.status_code == 201
+    assert resp.json()["name"] == "Probability"
+
+
 def test_create_topic_same_name_different_stream_succeeds(admin_client, reference_data):
     rd = reference_data
     sl_resp = admin_client.post("/api/school-levels", json={"name": "University"})
@@ -211,6 +244,30 @@ def test_create_subtopic_duplicate_same_topic_returns_409(admin_client, referenc
     admin_client.post("/api/subtopics", json={"topic_id": topic_id, "name": "Quadratic Equations"})
     resp = admin_client.post("/api/subtopics", json={"topic_id": topic_id, "name": "Quadratic Equations"})
     assert resp.status_code == 409
+
+
+def test_create_subtopic_rejects_name_differing_only_in_case(admin_client, reference_data):
+    rd = reference_data
+    resp = admin_client.post("/api/subtopics", json={"topic_id": rd["topic"].id, "name": " linear equations"})
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == f'A subtopic named "linear equations" already exists under "{rd["topic"].name}"'
+
+
+def test_create_subtopic_rejects_blank_name(admin_client, reference_data):
+    resp = admin_client.post("/api/subtopics", json={"topic_id": reference_data["topic"].id, "name": "  "})
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "Subtopic name cannot be empty"
+
+
+def test_create_subtopic_under_missing_topic_returns_404(admin_client, reference_data):
+    resp = admin_client.post("/api/subtopics", json={"topic_id": 999999, "name": "Circles"})
+    assert resp.status_code == 404
+
+
+def test_create_subtopic_stores_trimmed_name(admin_client, reference_data):
+    resp = admin_client.post("/api/subtopics", json={"topic_id": reference_data["topic"].id, "name": " Indices "})
+    assert resp.status_code == 201
+    assert resp.json()["name"] == "Indices"
 
 
 # ---------------------------------------------------------------------------

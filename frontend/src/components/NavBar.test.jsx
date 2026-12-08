@@ -37,7 +37,8 @@ describe('NavBar links by role', () => {
     expect(screen.getByRole('link', { name: 'Reference' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Import' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Papers' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Generation Config' })).toBeInTheDocument()
+    // Generation settings live in a popup on the Generate page, not the menu.
+    expect(screen.queryByRole('link', { name: 'Generation Config' })).not.toBeInTheDocument()
   })
 
   it('shows only Question Bank and Generate Paper to public users', () => {

@@ -19,7 +19,6 @@ import ReviewPage from './pages/admin/ReviewPage'
 import PapersPage from './pages/admin/PapersPage'
 import PaperEditorPage from './pages/admin/PaperEditorPage'
 import UserManagementPage from './pages/admin/UserManagementPage'
-import GenerationConfigPage from './pages/admin/GenerationConfigPage'
 import { UploadQueueProvider } from './features/import/UploadQueue'
 
 export default function App() {
@@ -52,7 +51,6 @@ export default function App() {
                   <Route path="/admin/papers" element={<PapersPage />} />
                   <Route path="/admin/papers/:id" element={<PaperEditorPage />} />
                   <Route path="/admin/users" element={<UserManagementPage />} />
-                  <Route path="/admin/generation-config" element={<GenerationConfigPage />} />
                 </Route>
               </Route>
               <Route path="*" element={<Navigate to="/" replace />} />

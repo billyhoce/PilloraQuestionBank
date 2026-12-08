@@ -279,6 +279,7 @@ def test_killed_mid_task_resumes_with_only_unfinished_tasks(setup):
 
 @pytest.mark.parametrize("regenerated, edit_kept", [(PROPOSAL, True), ({**PROPOSAL, "warnings": ["new"]}, False)])
 def test_retry_drops_saved_edits_only_when_the_proposal_changes(setup, regenerated, edit_kept):
+    """Topic drafts were labelled from the edited boxes, so they go with the edits (#102)."""
     from app.services.ingest_jobs import retry_job
 
     factory, job, _, _, fake, make_worker, _ = setup
@@ -286,8 +287,10 @@ def test_retry_drops_saved_edits_only_when_the_proposal_changes(setup, regenerat
     worker.start()
     drain(worker)
     edited = {**PROPOSAL, "papers": [{"label": "q1", "questions": [{"number": 1}]}]}
+    draft = {"1": {"parts": [], "source": "admin", "fingerprint": "f"}}
     with factory() as db:
         db.get(IngestJob, job).proposal_edited = edited
+        db.scalars(select(IngestPaper).where(IngestPaper.job_id == job)).one().topic_draft = draft
         report = db.scalars(select(IngestTask).where(IngestTask.job_id == job, IngestTask.stage == "report")).one()
         report.status = "failed"
         db.commit()
@@ -299,6 +302,9 @@ def test_retry_drops_saved_edits_only_when_the_proposal_changes(setup, regenerat
     row = job_row(factory, job)
     assert row.status == "review_ready" and row.proposal == regenerated
     assert row.proposal_edited == (edited if edit_kept else None)
+    with factory() as db:
+        paper_row = db.scalars(select(IngestPaper).where(IngestPaper.job_id == job)).one()
+        assert paper_row.topic_draft == (draft if edit_kept else None)
 
 
 @pytest.mark.parametrize("scratch", ["released", "lost_in_a_restart"])

@@ -46,3 +46,8 @@ export function needsPartner(p) {
 export function mayBeAnswers(p) {
   return p.role !== 'answer_only' && needsPartner(p)
 }
+
+// The pending papers with a saved topic draft: still to decide, but their topic step is under way.
+export function topicsInProgress(papers) {
+  return (papers ?? []).filter(p => p.status === 'pending' && p.topics_in_progress)
+}

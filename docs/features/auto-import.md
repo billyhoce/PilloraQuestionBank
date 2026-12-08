@@ -6,11 +6,12 @@ attaches every proposed paper.
 
 **Code:** `app/routes/ingest.py`, `app/services/ingest_jobs.py`, `app/services/ingest_review.py`,
 `app/services/ingest_confirm.py`, `app/services/ingest_papers.py`, `app/services/ingest_events.py`,
+`app/services/topic_draft.py`, `app/services/topic_step.py`,
 `app/worker/` (`main.py`, `store.py`, `edges.py`, `sweep.py`, `reconcile.py`), `app/ai/job_cost.py`,
 `app/storage/`, `frontend/src/features/import/` (`AutoImport.jsx`, `UploadQueue.jsx`,
 `PdfDropZone.jsx`, `JobHistory.jsx`, `JobDetail.jsx`, `JobCost.jsx`, `costFormat.js`, `ReviewQueuePage.jsx`, `queueGroups.js`,
 `ReviewPage.jsx`, `PaperEditor.jsx`, `useJobReview.js`, `proposalReducer.js`, `MetadataSidebar.jsx`,
-`SchoolCombobox.jsx`)
+`SchoolCombobox.jsx`, `TopicStep.jsx`)
 **Related:** [ingestion-pipeline.md](./ingestion-pipeline.md) (what the worker does to a booklet,
 stage by stage), [qa-pairing.md](./qa-pairing.md) (answer-only papers, attach, matching),
 [manual-import.md](./manual-import.md), [manage-papers.md](./manage-papers.md),
@@ -27,8 +28,10 @@ flowchart LR
   B --> C[Job queued]
   C --> D[Worker runs pipeline]
   D --> E[Review queue]
-  E --> F[Review page]
-  F -->|each paper| G{Confirm / Skip / Attach}
+  E --> F[Review page: boxes and details]
+  F -->|question paper| T[Topic step: parts, topics, marks]
+  T --> G{Confirm / Skip / Attach}
+  F -->|each paper| G
   G --> H[Job settled, S3 files deleted]
 ```
 
@@ -38,7 +41,9 @@ flowchart LR
 3. The worker runs the [ingestion pipeline](./ingestion-pipeline.md) over the booklet and stores a
    **proposal**: the papers found, each with its pages and question/answer rectangles.
 4. The job appears in the review queue (`/admin/import/review`).
-5. On the review page the admin corrects rectangles and metadata, then decides each paper.
+5. On the review page the admin corrects rectangles and metadata. A question paper then goes to its
+   **topic step** (parts, topics and marks per question) and is confirmed from there; any paper can
+   be skipped, and an answer-only paper attached.
 6. When every paper is decided the job is **settled** (`confirmed`) and its S3 files are deleted.
 
 ## Rules
@@ -108,7 +113,10 @@ stateDiagram-v2
   already decided (a new proposal would orphan that decision).
 - A rejected PDF (see Rules) fails the same way again on Retry.
 - Saved review edits are discarded when a Retry produces a different proposal (they were drawn on
-  the old one); if the regenerated proposal is identical, the edits are kept.
+  the old one), and every paper's topic draft with them; if the regenerated proposal is identical,
+  the edits and drafts are kept. Drafts never block a Retry: their papers are still undecided.
+- A Retry also reads each cover again: a pending paper whose details the admin never edited takes
+  the new reading, and loses its topic draft if that changes its subject or stream.
 
 ### Cancel
 
@@ -190,6 +198,8 @@ import, or Manual import when one is in progress in this tab.
 - Every job, settled ones included, newest first: filename, status, failure reason, created time,
   age badge, Claude cost, and **Review** (`review_ready`), **Retry** (a failed or blocked task to reopen),
   **Cancel** where allowed.
+- "N with topics in progress" under the status when undecided question papers have a saved
+  [topic draft](#topic-step); nothing when none.
 - **Age badge** on unsettled jobs: "waiting N days" / "waiting today" since upload; amber after
   **14 days**.
 - Filters, combinable: **Awaiting review** (`review_ready` + `failed`), **Unmatched answers** (a
@@ -218,10 +228,14 @@ not here; they stay on the Auto import board.
 - A question booklet and the answer booklet linked to it share **one card**, reviewed together; a
   **Looks like a pair** strip above the cards offers suggested pairs with **Pair** / **Not a pair**
   ([qa-pairing.md](./qa-pairing.md#from-the-review-queue)).
+- **Review** goes back to unfinished topic work: a pair opens its question paper, on its
+  [topic step](#topic-step) (`step=topics`) when that has topics in progress; a lone job opens its
+  first paper with topics in progress on its topic step, else its first undecided paper.
 
 Each card shows, per job:
-- filename and **Review**, age badge, page count, papers and how many are still to decide, warnings,
-  and "Pages flagged for a closer look" when a task needs review
+- filename and **Review**, age badge, page count, papers and how many are still to decide, how many
+  of those have topics in progress (a saved [topic draft](#topic-step); shown only when some do),
+  warnings, and "Pages flagged for a closer look" when a task needs review
 - one line per proposed paper:
   - Questions / Answers and its key (`q1`, `a1`)
   - its metadata in words (school · year · level · subject · exam type · paper no.), naming the
@@ -238,7 +252,9 @@ Each card shows, per job:
 ## Review page
 
 `/admin/import/jobs/:jobId/review`, from the review queue or All jobs. It opens on the paper named
-by `?paper=` (the queue's link to a pair), else the first undecided paper.
+by `?paper=` (the queue's link to a pair), else the first undecided paper. With `&step=topics` as
+well it opens that paper's [topic step](#topic-step), so a refresh or a shared link lands back on it;
+the step is ignored for a paper that is decided, answer-only or without questions.
 
 - **Fits the window:** no import sub-navigation; the page under review starts right below the site
   header and is scaled to fit the window whole. Left to right: **← Review queue** above the page
@@ -330,29 +346,80 @@ Shown for question papers (an answer-only paper gets only the Pairing block and 
 paper**).
 
 - Subject, stream, level, school, exam type, year, paper number and **Premium** (ticked by
-  default), pre-filled from the metadata read from that paper's cover.
+  default), pre-filled from the metadata read from that paper's cover. A stream and a level of
+  different school levels are refused when saved (as Confirm refuses them).
 - **School** is a type-to-search box:
   - when the cover named a school that matches none, it is shown in amber as "*Name* — not in the
-    list", the closest existing names (by spelling likeness) are listed first, and **Confirm** stays
-    disabled with "Pick a school: “Name” is not in the list."
+    list", the closest existing names (by spelling likeness) are listed first, and **Next: topics**
+    stays disabled with "Pick a school: “Name” is not in the list."
   - its last option is **Use “typed text” as a new school** (not offered when the text equals an
     existing school's name, in any case). The school is created only when the paper is confirmed
     ([qa-pairing.md](./qa-pairing.md)).
+- The main button is **Next: topics** (**Confirm paper** sits on the topic step). It waits for every
+  field and a school, and is refused for a paper without questions.
 - A question paper that would be confirmed partly answered shows "Q5–Q7 have no answers. Add them
-  with the answer-box editor, or confirm anyway." Confirm stays enabled.
+  with the answer-box editor, or confirm anyway." **Next: topics** stays enabled.
 - A paper that needs or has a partner shows the Pairing block (**Match this paper…**, Unmatch,
   "Not this one", a suggestion's **Pair** / **Not a pair**): [qa-pairing.md](./qa-pairing.md). An
   unlinked paper with no answers also offers **This is an answer booklet** (and an answer-only one
   **This is a question booklet**).
-- Sidebar edits save in the background (800 ms debounce) while the paper is pending, and re-run
-  matching. Best effort: Confirm sends the final values anyway.
+- Sidebar edits, **Premium** included, save in the background (800 ms debounce) while the paper is
+  pending, and re-run matching. Best effort: a refused background save says nothing; **Next:
+  topics** saves them again and stops on a refusal.
+- The page pre-fills a paper from the details saved this way when there are any (so a reload, e.g.
+  of the topic step, keeps them and the Premium choice), else from its cover.
+
+### Topic step
+
+The last step of reviewing a question paper, before Confirm. The paper is still pending: no paper
+is in the bank, no outcome is recorded, the job stays `review_ready` and keeps its S3 files.
+
+- **Next: topics** saves waiting box edits (both booklets of a pair) and the sidebar's details, then
+  opens the step at `?paper=<key>&step=topics` with the topic draft as the server now has it. If a
+  save fails (e.g. a stream and a level of different school levels) the step does not open and the
+  sidebar shows why, so the conflict Confirm would refuse surfaces before any topic work.
+- Each question shows its question boxes cropped from the review page images beside the
+  [Parts editor](./ai-labelling.md#review-and-save) and topic picker (inline topic creation, red
+  deleted-topic chips).
+- Each question starts from the paper's **topic draft**. A question with no entry is labelled by the
+  AI when the step opens (Labeling… / Suggested / error, with **Re-run AI** / **Retry**); the server
+  keeps the suggestion in the draft before answering, so leaving mid-labelling loses nothing and
+  pays for nothing twice ([ai-labelling.md](./ai-labelling.md#when-it-runs)).
+  - A suggestion the server did not keep because the entry is the admin's is applied only on
+    **Re-run AI**, and saved at once as the admin's.
+  - One labelled from boxes, or for a subject or stream, that changed meanwhile is discarded; a
+    question still without an entry is labelled again.
+- Every edit saves that question's draft entry 800 ms after the last change, and when the page is
+  left; the header shows Saving… / Saved / Not saved (with the reason). Coming back by any route
+  (refresh, review queue, shared link) shows every question as it was left.
+- A draft is accepted only while the job is `review_ready` and the paper pending; the last save of a
+  question wins (two tabs: no locking). Saving a draft is not a job event.
+- **Confirm paper** (**Confirm paper and answers** for a pair) saves any waiting draft edit first
+  (and confirms nothing if that save fails), then confirms the paper. It waits while any question
+  is labelling, a chip names a deleted topic or the paper's details are incomplete.
+- **Confirm without finishing topics** is the deliberate way to import a paper whose topics can't be
+  finished (the AI is down, the subject has no topic list yet). It asks first (cancelling does
+  nothing), then saves any waiting draft edit and confirms through the same route, without waiting
+  for questions still labelling: the draft as it stands is imported and a question without an entry
+  gets one blank part (set its topics later in Manage Papers). It is held, like Confirm, by a
+  deleted-topic chip or incomplete details, and the server's checks of the draft still apply.
+- **← Review queue** leaves the step; the draft is kept.
+- **← Back to boxes** returns to the paper's boxes and details (drops `step=topics`); **Next: topics**
+  comes back. The server keeps the draft in step with those edits, whichever tab made them:
+  - saved box edits drop the entries of questions that are gone (merged, deleted, renumbered away)
+    or whose question boxes changed, so those are labelled again; untouched questions keep theirs.
+    Answer-box edits keep every entry.
+  - a saved change of the paper's **subject or stream** clears the whole draft, whoever makes it
+    (the sidebar, or a Retry re-reading the cover); the other details leave it alone.
+  - switching the paper's role (**This is an answer booklet** / **This is a question booklet**)
+    clears its draft: its boxes change sides, and an answer-only paper has no topics.
 
 ## Deciding each paper
 
 Every proposed paper ends with one outcome: **confirmed**, **skipped** or **attached**. A paper is
 identified by its key: its question label (`q1`), else its answer label (`a1`), else `paper{n}`.
 
-**Confirm** (question papers)
+**Confirm** (question papers, from the [topic step](#topic-step))
 - Needs every metadata field and a school (picked or typed as new). Refused when the job is not
   `review_ready`, the paper is already decided, the stream and level belong to different school
   levels, the paper has no questions (skip it instead), or it is answer-only (attach or skip it).
@@ -360,19 +427,23 @@ identified by its key: its question label (`q1`), else its answer label (`a1`), 
   any page image ([DATA_MODEL.md](../DATA_MODEL.md)); a scanned page the pipeline straightened is
   rotated by its `straightened_deg` first, so the crop is straight and matches the review image. Question boxes become question pages and answer
   boxes answer pages, in order. **Orphan answers are not imported.**
-- The paper, its questions and pages, its provenance ([manage-papers.md](./manage-papers.md#provenance))
+- Each question's parts, topics and marks come from the paper's topic draft; a question without an
+  entry gets one blank part. The whole draft is checked first, before any image is cut, with the
+  topic save's rules ([ai-labelling.md](./ai-labelling.md#save-rules)): one bad entry (a topic outside
+  the paper's subject + stream, a subtopic under another topic, a part label over 32 characters)
+  refuses the whole confirm with its reason and creates nothing.
+- The paper, its questions, pages and parts, its provenance ([manage-papers.md](./manage-papers.md#provenance))
   and the paper's outcome commit together; if anything fails nothing is kept. Images reach permanent
   storage before the commit; temporary crops are removed after it.
 - A double click cannot create two papers: the second gets an "already confirmed" error.
 - A question paper linked to a pending answer-only paper (from this booklet or another) brings that
   paper's answers in too, and records it `attached`
   ([qa-pairing.md](./qa-pairing.md)). The page then says which answers were attached and which
-  matched no question.
-- Then the [topic review](./ai-labelling.md) step opens on the new paper. **Skip topics (set them
-  later in Manage Papers)** keeps the paper.
+  matched no question, and moves on with **Continue**.
+- Then the page moves on as after any decision.
 
 **Skip**
-- Asks first; the paper is not imported. Same job/paper rules as Confirm.
+- Asks first; the paper is not imported and its topic draft is cleared. Same job/paper rules as Confirm.
 - Skipping a linked paper releases the link; its partner is matched afresh.
 
 **Attach** (answer-only papers): adds the answers to a paper already in the bank. See
@@ -381,7 +452,9 @@ identified by its key: its question label (`q1`), else its answer label (`a1`), 
 **Settling**
 - The decision that leaves no paper pending sets the job to `confirmed` and deletes its S3 files.
   Confirming a linked question paper can settle the answer paper's job too.
-- After the last decision the page moves to the next job in the queue, or back to the queue.
+- After a decision the page opens the next undecided paper of the job (on its boxes). After the
+  last one it moves to the next job in the queue, or back to the queue.
+- Reaching or working on the topic step never decides a paper or settles a job.
 - A job whose proposal has no papers can only be cancelled.
 
 ## Storage and retention
@@ -442,7 +515,8 @@ database.
 - **Event history:** one event row per transition, written with the change itself: created, task
   claimed, task finished (including lease-expiry failures), retry, cancelled, proposal edited, paper
   confirmed / skipped / attached / deleted, reconcile (and historical `expired`). Task rows are
-  overwritten on re-run; the events keep every attempt.
+  overwritten on re-run; the events keep every attempt. Topic draft saves are not events (too
+  frequent).
 - **Claude cost:** every Claude call made for a job (segmentation and its retry model, per-paper
   metadata) logs its request id, model, tokens and USD cost, and is stored as its own row with the
   paper it was for, the run (retries so far) and task attempt. A failed cost write is logged and

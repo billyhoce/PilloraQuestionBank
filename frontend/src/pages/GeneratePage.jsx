@@ -5,6 +5,7 @@ import FilterBar from '../components/browse/FilterBar'
 import QuestionCard from '../components/browse/QuestionCard'
 import QuestionDetailModal from '../components/browse/QuestionDetailModal'
 import RichTextEditor from '../components/generate/RichTextEditor'
+import GenerationSettingsModal from '../components/generate/GenerationSettingsModal'
 import InfoTooltip from '../components/InfoTooltip'
 import Spinner from '../components/Spinner'
 import ErrorBanner from '../components/ErrorBanner'
@@ -22,6 +23,28 @@ function premiumWarningFor(items) {
   const levels = [...new Set(items.map(requiredSchoolLevel).filter(Boolean))]
   if (levels.length === 0) return PREMIUM_WARNING
   return `Cannot generate: your selection includes premium questions. Remove them, or subscribe to ${levels.join(' and ')} premium to unlock.`
+}
+
+// The generation presets an admin may override per paper (request field names).
+const PRESET_FIELDS = ['cover_body', 'header_text', 'additional_instructions', 'footer_text']
+const ALL_PRESETS = Object.fromEntries(PRESET_FIELDS.map(f => [f, true]))
+const NO_OVERRIDES = Object.fromEntries(PRESET_FIELDS.map(f => [f, null]))
+
+// One admin preset field: a "Use preset" box, ticked by default; unticked it
+// shows the rich-text editor for this paper's override. A new `editorKey`
+// remounts the editor, which only takes outside text while it is empty.
+function PresetOverride({ label, editorLabel = label, rows, editorKey, usePreset, onToggle, value, onChange }) {
+  return (
+    <div className="space-y-1">
+      <label className="flex items-center gap-2 text-xs text-gray-600 cursor-pointer">
+        <input type="checkbox" checked={usePreset} onChange={e => onToggle(e.target.checked)} />
+        {label}: use preset
+      </label>
+      {usePreset ? null : (
+        <RichTextEditor key={editorKey} label={editorLabel} rows={rows} value={value} onChange={onChange} />
+      )}
+    </div>
+  )
 }
 
 // Max questions the "Select All" button adds in one click.
@@ -101,28 +124,32 @@ export default function GeneratePage() {
   const [outputMode, setOutputMode] = useState('combined') // 'combined' | 'separate'
 
   // Cover/header/footer state, driven by the admin-set generation config
-  // (GET /api/generation-config). Fields start as null = "config not loaded
-  // yet": they're pre-filled once from the config, and anything still null at
-  // generate time is omitted so the server-side presets apply (for the header
-  // that fallback holds for admins too — see _resolve_generation_options).
+  // (GET /api/generation-config). A title still null at generate time ("config
+  // not loaded yet") is omitted so the server picks the first configured one.
   // Non-admins only control the title (dropdown of configured titles) and the
-  // two subtitles — the server forces the config body/header/footer and always
-  // adds a cover.
-  // Admins control everything; the cover body, header, instructions and footer
-  // all hold rich-text HTML (paragraphs plus bold/italic/underline/link), edited
-  // via RichTextEditor. Clearing one leaves "<p></p>", which the renderer treats
-  // as blank — so an admin can still choose to print no header.
+  // two subtitles — the server forces the generation presets and always adds a
+  // cover.
+  // Admins also choose, per preset field, "Use preset" (the default: the field
+  // is left out of the request and the server applies the saved preset — see
+  // _resolve_generation_options) or an override for this paper. Overrides hold
+  // rich-text HTML edited via RichTextEditor; each stays null ("unedited", so it
+  // shows and sends the current preset) until the admin types in it, then is
+  // kept while the page is open so re-ticking and unticking again brings the
+  // edits back. `configVersion` remounts the editors whenever the config
+  // changes, so an unedited one shows the new preset.
+  // Clearing one leaves "<p></p>", which the renderer treats as blank — so an
+  // admin can still choose to print no header.
   const [genConfig, setGenConfig] = useState(null)
+  const [settingsOpen, setSettingsOpen] = useState(false) // admin Generation settings popup
   const [includeCover, setIncludeCover] = useState(true) // admin-only toggle
   const [coverTitle, setCoverTitle] = useState(null)
   const [titleMode, setTitleMode] = useState('preset') // 'preset' | 'custom' (admin)
   const [customTitle, setCustomTitle] = useState('')
   const [coverSubtitle1, setCoverSubtitle1] = useState('')
   const [coverSubtitle2, setCoverSubtitle2] = useState('')
-  const [coverBody, setCoverBody] = useState(null)
-  const [headerText, setHeaderText] = useState(null)
-  const [instructionsText, setInstructionsText] = useState(null)
-  const [footerText, setFooterText] = useState(null)
+  const [usePreset, setUsePreset] = useState(ALL_PRESETS) // admin: { [field]: boolean }
+  const [overrides, setOverrides] = useState(NO_OVERRIDES) // admin: { [field]: html | null }
+  const [configVersion, setConfigVersion] = useState(0)
   const [generating, setGenerating] = useState(false)
   const [genProgress, setGenProgress] = useState(0)
   const [genError, setGenError] = useState(null)
@@ -132,26 +159,41 @@ export default function GeneratePage() {
   // The title that ends up on the cover (and in the PDF filename).
   const effectiveTitle = isAdmin && titleMode === 'custom' ? customTitle : coverTitle
 
-  // Pre-fill from the generation config. If the user already touched a field
-  // (no longer null), leave their text alone; if the fetch fails, everything
-  // stays null and the server-side presets apply.
+  // Load the generation config for the title list and placeholders. If the
+  // fetch fails, the title stays null and the server-side presets apply.
   useEffect(() => {
     const controller = new AbortController()
     api.generationConfig.get(controller.signal)
       .then(cfg => {
         setGenConfig(cfg)
+        setConfigVersion(v => v + 1)
         setCoverTitle(prev => prev ?? (cfg.titles[0]?.name ?? ''))
-        if (isAdmin) {
-          if (cfg.titles.length === 0) setTitleMode('custom')
-          setCoverBody(prev => prev ?? cfg.cover_body)
-          setHeaderText(prev => prev ?? cfg.header_text)
-          setInstructionsText(prev => prev ?? cfg.additional_instructions)
-          setFooterText(prev => prev ?? cfg.footer_text)
-        }
+        if (isAdmin && cfg.titles.length === 0) setTitleMode('custom')
       })
       .catch(() => {})
     return () => controller.abort()
   }, [isAdmin])
+
+  function togglePreset(field, checked) {
+    setUsePreset(prev => ({ ...prev, [field]: checked }))
+  }
+
+  function setOverride(field, value) {
+    setOverrides(prev => ({ ...prev, [field]: value }))
+  }
+
+  // This paper's text for a preset field: the admin's edits, else the preset.
+  const overrideText = field => overrides[field] ?? genConfig?.[field] ?? ''
+
+  // The settings popup saved: adopt the new config. A picked title that was
+  // just deleted (or renamed) falls back to the first one; with none left an
+  // admin switches to a custom title, as on first load.
+  function handleConfigChange(cfg) {
+    setGenConfig(cfg)
+    setConfigVersion(v => v + 1)
+    setCoverTitle(prev => (cfg.titles.some(t => t.name === prev) ? prev : (cfg.titles[0]?.name ?? '')))
+    if (cfg.titles.length === 0) setTitleMode('custom')
+  }
 
   const handleFilterChange = useCallback((patch) => {
     setFilters(prev => {
@@ -321,24 +363,23 @@ export default function GeneratePage() {
     const ids = cart.map(it => it.id)
     // Cover fields shared by every variant (the answer PDF's cover reads "Answers").
     // A title still null (config never loaded) is omitted so the server falls
-    // back to the first configured title; a null header is likewise omitted so
-    // the server stamps the config preset. Non-admins send only title/subtitles;
-    // the server forces the config presets for everything else, so admin-only
-    // fields (include_cover, body, header, footer) stay out of their request.
+    // back to the first configured title. Non-admins send only title/subtitles;
+    // the server forces the presets for everything else. An admin's ticked
+    // "Use preset" fields are omitted too, so the server applies the saved
+    // preset; unticked ones send the override (even "", which prints nothing).
+    const sendOverride = field => (isAdmin && !usePreset[field] ? { [field]: overrideText(field) } : {})
     const cover = {
       cover_subtitle1: coverSubtitle1,
       cover_subtitle2: coverSubtitle2,
     }
     if (effectiveTitle !== null) cover.cover_title = effectiveTitle
     if (isAdmin) {
-      cover.include_cover = includeCover
-      if (coverBody !== null) cover.cover_body = coverBody
-      if (headerText !== null) cover.header_text = headerText
-      if (footerText !== null) cover.footer_text = footerText
+      Object.assign(cover, { include_cover: includeCover },
+        sendOverride('cover_body'), sendOverride('header_text'), sendOverride('footer_text'))
     }
-    // Additional instructions only appear on question pages; the answer request
-    // always sends ''.
-    const instructions = isAdmin ? { additional_instructions: instructionsText ?? '' } : {}
+    // Additional instructions only appear on question pages; the admin's answer
+    // request always sends ''.
+    const instructions = sendOverride('additional_instructions')
     try {
       if (outputMode === 'combined') {
         const blob = await api.generate.paper({
@@ -553,15 +594,27 @@ export default function GeneratePage() {
                 <h2 className="text-sm font-semibold text-gray-900">
                   Selection ({cart.length})
                 </h2>
-                {cart.length > 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => setCart([])}
-                    className="text-xs text-gray-500 hover:text-red-600"
-                  >
-                    Clear
-                  </button>
-                ) : null}
+                <div className="flex items-center gap-3">
+                  {isAdmin && genConfig ? (
+                    <button
+                      type="button"
+                      onClick={() => setSettingsOpen(true)}
+                      className="text-xs text-gray-500 hover:text-blue-600 flex items-center gap-1"
+                      title="Generation settings"
+                    >
+                      <span aria-hidden="true">⚙</span> Settings
+                    </button>
+                  ) : null}
+                  {cart.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setCart([])}
+                      className="text-xs text-gray-500 hover:text-red-600"
+                    >
+                      Clear
+                    </button>
+                  ) : null}
+                </div>
               </div>
 
               <div className="text-sm text-gray-700">
@@ -674,10 +727,14 @@ export default function GeneratePage() {
                       className="w-full px-2 py-1 border border-gray-300 rounded text-xs"
                     />
                     {isAdmin ? (
-                      <RichTextEditor
-                        label="Cover letter / message"
-                        value={coverBody}
-                        onChange={setCoverBody}
+                      <PresetOverride
+                        label="Cover body"
+                        editorLabel="Cover letter / message"
+                        editorKey={configVersion}
+                        usePreset={usePreset.cover_body}
+                        onToggle={checked => togglePreset('cover_body', checked)}
+                        value={overrideText('cover_body')}
+                        onChange={value => setOverride('cover_body', value)}
                       />
                     ) : null}
                     <p className="text-[11px] text-gray-400">
@@ -688,37 +745,24 @@ export default function GeneratePage() {
               </div>
 
               {isAdmin ? (
-                <>
-                  <div className="space-y-1 pt-1">
-                    <span className="text-xs text-gray-600">Additional instructions (optional)</span>
-                    <RichTextEditor
-                      label="Additional instructions"
+                <div className="space-y-2 pt-1">
+                  {[
+                    ['additional_instructions', 'Additional instructions'],
+                    ['header_text', 'Header'],
+                    ['footer_text', 'Footer'],
+                  ].map(([field, label]) => (
+                    <PresetOverride
+                      key={field}
+                      label={label}
                       rows={2}
-                      value={instructionsText}
-                      onChange={setInstructionsText}
+                      editorKey={configVersion}
+                      usePreset={usePreset[field]}
+                      onToggle={checked => togglePreset(field, checked)}
+                      value={overrideText(field)}
+                      onChange={value => setOverride(field, value)}
                     />
-                  </div>
-
-                  <div className="space-y-1 pt-1">
-                    <span className="text-xs text-gray-600">Header (optional)</span>
-                    <RichTextEditor
-                      label="Header"
-                      rows={2}
-                      value={headerText}
-                      onChange={setHeaderText}
-                    />
-                  </div>
-
-                  <div className="space-y-1 pt-1">
-                    <span className="text-xs text-gray-600">Footer (optional)</span>
-                    <RichTextEditor
-                      label="Footer"
-                      rows={2}
-                      value={footerText}
-                      onChange={setFooterText}
-                    />
-                  </div>
-                </>
+                  ))}
+                </div>
               ) : null}
 
               <div className="space-y-1 pt-1">
@@ -775,6 +819,14 @@ export default function GeneratePage() {
             </div>
           </aside>
         </div>
+
+      {isAdmin && genConfig && settingsOpen ? (
+        <GenerationSettingsModal
+          onClose={() => setSettingsOpen(false)}
+          config={genConfig}
+          onConfigChange={handleConfigChange}
+        />
+      ) : null}
 
       {selectedItem ? (
         <QuestionDetailModal item={selectedItem} onClose={() => setSelectedItem(null)} />

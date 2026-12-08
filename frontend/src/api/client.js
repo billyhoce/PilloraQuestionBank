@@ -153,6 +153,15 @@ export const api = {
     // Confirm resolves like `confirm` plus job_status; skip to { job_status }.
     confirmJobPaper: (id, payload) => request('POST', `/api/import/jobs/${id}/confirm`, payload),
     skipJobPaper: (id, paper_label) => request('POST', `/api/import/jobs/${id}/skip`, { paper_label }),
+    // The topic step's autosave: replace question `number`'s entry in paper `key`'s topic draft
+    // with `parts` (the save-topics parts shape) -> the stored entry { parts, source, fingerprint }.
+    saveTopicDraft: (id, key, number, parts) =>
+      request('PUT', `/api/import/jobs/${id}/papers/${encodeURIComponent(key)}/topic-draft/${number}`, { parts }),
+    // AI labelling of question `number` of paper `key` (its boxes cropped from the review images)
+    // -> { parts, source: 'ai', fingerprint, saved }. The server keeps the suggestion as the
+    // question's draft entry before answering, unless the entry is the admin's (`saved` false).
+    labelTopicDraftQuestion: (id, key, number, signal) =>
+      request('POST', `/api/import/jobs/${id}/papers/${encodeURIComponent(key)}/topic-draft/${number}/ai`, undefined, signal),
     // Attach an answer-only paper to an existing paper: { key, paper_id, mode? } -> { attached, unmatched, modes, job_status }.
     attachJobPaper: (id, payload) => request('POST', `/api/import/jobs/${id}/attach`, payload),
     // "Match this paper": the booklets paper `key` could be paired with, ranked against `query`
@@ -279,10 +288,13 @@ export const api = {
       request('GET', `/api/topics?subject_id=${subject_id}&stream_id=${stream_id}`).then(r => r.data),
     sync: (subject_id, stream_id, topics) =>
       request('PUT', '/api/topics/sync', { subject_id, stream_id, topics }).then(r => r.data),
+    create: ({ subject_id, stream_id, name, topic_number }) =>
+      request('POST', '/api/topics', { subject_id, stream_id, name, topic_number }),
   },
 
   subtopics: {
     list: (topic_id) => request('GET', `/api/subtopics?topic_id=${topic_id}`).then(r => r.data),
+    create: ({ topic_id, name }) => request('POST', '/api/subtopics', { topic_id, name }),
   },
 
   tags: {

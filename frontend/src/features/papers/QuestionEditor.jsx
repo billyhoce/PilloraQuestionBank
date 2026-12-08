@@ -5,7 +5,7 @@ import ConfirmDialog from '../../components/ConfirmDialog'
 import TagCombobox from '../../components/TagCombobox'
 import PartsEditor from '../../components/PartsEditor'
 import PageImageEditor, { existingPageDraft } from './PageImageEditor'
-import { partsFromApi, partsToPayload } from '../import/topicUtils'
+import { DELETED_TOPICS_SAVE_ERROR, partsFromApi, partsHaveMissingTopics, partsToPayload } from '../import/topicUtils'
 
 function seedPages(question, type) {
   return (question.pages || [])
@@ -15,7 +15,7 @@ function seedPages(question, type) {
 }
 
 function QuestionEditor({
-  paperId, question, isNew = false, topics, tags = [], lookup, usedNumbers = [], onSaved, onCancelNew, onDeleted, onExpand,
+  paperId, question, isNew = false, topicList, tags = [], usedNumbers = [], onSaved, onCancelNew, onDeleted, onExpand,
 }, ref) {
   const [questionNumber, setQuestionNumber] = useState(String(question.question_number ?? ''))
   const [qPages, setQPages] = useState(() => (isNew ? [] : seedPages(question, 'question')))
@@ -62,6 +62,10 @@ function QuestionEditor({
     }
     if (usedNumbers.includes(num)) {
       setError(`Question number ${num} already exists in this paper`)
+      return false
+    }
+    if (partsHaveMissingTopics(parts, topicList?.lookup)) {
+      setError(DELETED_TOPICS_SAVE_ERROR)
       return false
     }
     setSaving(true)
@@ -169,7 +173,7 @@ function QuestionEditor({
         </div>
 
         <div className="flex flex-col gap-3">
-          <PartsEditor parts={parts} topics={topics || []} lookup={lookup} onChange={setParts} />
+          <PartsEditor parts={parts} topicList={topicList} onChange={setParts} />
           {aiError && <p className="text-xs text-red-600">{aiError}</p>}
 
           <div>

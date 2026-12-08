@@ -1,10 +1,11 @@
 # Generation Config
 
-Admin-set presets and the cover-title list that govern every non-admin paper generation and pre-fill
-the admin's Generate form. Edited at `/admin/generation-config` (nav: **Generation Config**).
+Admin-set generation presets and the cover-title list that govern every non-admin paper and are the
+admin's defaults. Edited in the **Generation settings** popup (**⚙ Settings** in the Generate page's
+Selection card, admins only).
 
 **Code:** `app/routes/generation_config.py`, `app/services/generation_config.py`,
-`frontend/src/pages/admin/GenerationConfigPage.jsx`, `frontend/src/components/generate/RichTextEditor.jsx`
+`frontend/src/components/generate/GenerationSettingsModal.jsx`, `frontend/src/components/generate/RichTextEditor.jsx`
 **Related:** [paper-generation.md](./paper-generation.md) (how presets are enforced),
 [pdf-rendering.md](./pdf-rendering.md) (how they are drawn), [DATA_MODEL.md](../DATA_MODEL.md)
 
@@ -34,11 +35,17 @@ re-seeded).
 - Cover-title names are unique; adding or renaming to an existing name is rejected. Deleting a title
   is unrestricted — PDFs already generated keep the text.
 - With no titles configured, non-admin covers are untitled and admins default to a custom title.
-- Admins can still override any preset per generation and type a custom title; non-admins cannot
+- Admins use every preset unless they untick its **Use preset** box to override it for one paper, and
+  can type a custom title; non-admins cannot
   ([paper-generation.md](./paper-generation.md#cover-header-and-footer-controls)).
 
-## Admin page
+## Settings popup
 
-- **Cover Titles** — list / add / edit / delete, same table-and-modal pattern as reference data.
+- **Cover Titles** — list / add / edit / delete, same table-and-modal pattern as reference data; each
+  change saves at once and the Generate form's title list updates (a deleted picked title falls back
+  to the first; with none left, admins switch to a custom title).
 - **Generation Presets** — the two placeholder inputs, then four rich-text editors (cover body,
-  header, additional instructions, footer), saved together with an inline success/error notice.
+  header, additional instructions, footer). **Save presets** saves them together and closes (the popup
+  can't be closed mid-save); a failed save stays open with the error.
+- Closing (×, Esc, Cancel) with unsaved preset edits asks before discarding them. Esc in a title
+  dialog closes only that dialog.

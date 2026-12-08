@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Outlet, Route, Routes, useLocation } from 'react-router-dom'
@@ -10,13 +10,16 @@ vi.mock('../../api/client', () => ({
     import: {
       review: vi.fn(), savePaperMetadata: vi.fn(), manualPages: vi.fn(), saveProposal: vi.fn(),
       confirmJobPaper: vi.fn(), skipJobPaper: vi.fn(), attachJobPaper: vi.fn(), paperCandidates: vi.fn(), matchJobPaper: vi.fn(), unmatchJobPaper: vi.fn(), rejectProposedPaper: vi.fn(), answerMappingTable: vi.fn(), aiTopicsForQuestion: vi.fn(), saveTopics: vi.fn(),
-      switchPaperRole: vi.fn(),
+      switchPaperRole: vi.fn(), saveTopicDraft: vi.fn(), labelTopicDraftQuestion: vi.fn(),
     },
     subjects: { list: vi.fn() }, streams: { list: vi.fn() }, levels: { list: vi.fn() },
     schools: { list: vi.fn() }, examTypes: { list: vi.fn() }, schoolLevels: { list: vi.fn() },
     topics: { list: vi.fn() }, papers: { get: vi.fn(), list: vi.fn() },
   },
 }))
+
+// The topic step's AI calls start back to back here, not 1.3 s apart.
+vi.mock('./topicUtils', async importOriginal => ({ ...(await importOriginal()), AI_REQUEST_INTERVAL_MS: 0 }))
 
 // jsdom has no PointerEvent; without one fireEvent.pointer* drops clientX/clientY.
 if (!window.PointerEvent) {
@@ -52,6 +55,15 @@ const REVIEW = {
   },
 }
 
+// On the topic step (after Next: topics): its Confirm, once labelling is done, and once the confirm
+// request is out.
+async function confirmOnTopicStep() {
+  const button = await screen.findByRole('button', { name: /^Confirm paper/ })
+  await waitFor(() => expect(button).toBeEnabled())
+  await userEvent.click(button)
+  await waitFor(() => expect(api.import.confirmJobPaper).toHaveBeenCalled())
+}
+
 function Where() {
   return <div data-testid="where">{useLocation().pathname}</div>
 }
@@ -85,6 +97,7 @@ beforeEach(() => {
   api.topics.list.mockResolvedValue([])
   api.papers.list.mockResolvedValue({ total: 0, items: [] })
   api.import.paperCandidates.mockResolvedValue({ exact: [], best: [] })
+  api.import.labelTopicDraftQuestion.mockResolvedValue({ parts: [], source: 'ai', saved: true })
 })
 
 describe('ReviewPage', () => {
@@ -459,7 +472,7 @@ describe('ReviewPage', () => {
       },
     }
 
-    it('pre-fills the sidebar from the filename and confirms the paper, then shows topic review', async () => {
+    it('pre-fills the sidebar from the filename and confirms the paper from the topic step', async () => {
       api.import.review.mockResolvedValue(TWO)
       api.import.confirmJobPaper.mockResolvedValue({
         paper_id: 7, job_status: 'review_ready',
@@ -468,13 +481,14 @@ describe('ReviewPage', () => {
       api.import.aiTopicsForQuestion.mockResolvedValue({ parts: [] })
       renderPage()
       await screen.findByAltText('Page 2')
-      const button = await screen.findByRole('button', { name: /Confirm paper/ })
+      const button = await screen.findByRole('button', { name: /Next: topics/ })
       await waitFor(() => expect(button).toBeEnabled())
       await userEvent.click(button)
+      await confirmOnTopicStep()
       expect(api.import.confirmJobPaper).toHaveBeenCalledWith('j1', {
         paper_label: 'q1', ...FILLED, year: 2024, paper_number: '1', is_premium: true,
       })
-      expect(await screen.findByRole('button', { name: /Confirm & Save Topics/ })).toBeInTheDocument()
+      expect(api.import.aiTopicsForQuestion).not.toHaveBeenCalled()  // no topic review after the confirm
     })
 
     it('shows the linked answer job in the Pairing block and what a confirm attached', async () => {
@@ -487,9 +501,10 @@ describe('ReviewPage', () => {
       const block = await screen.findByRole('region', { name: 'Pairing' })
       expect(block).toHaveTextContent(/Paired with answers\.pdf \(a1\)\. Its answers are attached when you confirm/)
       expect(within(block).getByRole('button', { name: 'Unmatch' })).toBeInTheDocument()
-      const button = await screen.findByRole('button', { name: /Confirm paper/ })
+      const button = await screen.findByRole('button', { name: /Next: topics/ })
       await waitFor(() => expect(button).toBeEnabled())
       await userEvent.click(button)
+      await confirmOnTopicStep()
       expect(await screen.findByText(/Attached answers for questions 1, 2 from answers\.pdf \(a1\)/)).toBeInTheDocument()
       expect(screen.getByText(/Answers for question 9 matched no question/)).toBeInTheDocument()
     })
@@ -502,9 +517,10 @@ describe('ReviewPage', () => {
       })
       renderPage()
       expect(await screen.findByText(/Paired with this file \(a1\)/)).toBeInTheDocument()
-      const button = await screen.findByRole('button', { name: /Confirm paper/ })
+      const button = await screen.findByRole('button', { name: /Next: topics/ })
       await waitFor(() => expect(button).toBeEnabled())
       await userEvent.click(button)
+      await confirmOnTopicStep()
       expect(await screen.findByText(/Attached answers for question 1 from this file \(a1\)/)).toBeInTheDocument()
     })
 
@@ -526,9 +542,10 @@ describe('ReviewPage', () => {
       renderPage()
       await screen.findByAltText('Page 2')
       await userEvent.click(screen.getByRole('tab', { name: /q2 \/ a2/ }))
-      const button = await screen.findByRole('button', { name: /Confirm paper/ })
+      const button = await screen.findByRole('button', { name: /Next: topics/ })
       await waitFor(() => expect(button).toBeEnabled())
       await userEvent.click(button)
+      await confirmOnTopicStep()
       expect(api.import.confirmJobPaper).toHaveBeenCalledWith('j1', {
         paper_label: 'q2', ...q2, year: 2023, paper_number: '2', is_premium: true,
       })
@@ -540,7 +557,7 @@ describe('ReviewPage', () => {
         ...TWO, filename_metadata: {}, paper_metadata: { q1: { ...FILLED, school_id: null, extracted } },
       })
       renderPage()
-      const button = await screen.findByRole('button', { name: /Confirm paper/ })
+      const button = await screen.findByRole('button', { name: /Next: topics/ })
       const school = await screen.findByRole('combobox', { name: 'School' })
       expect(screen.getByText(/— not in the list/)).toHaveTextContent('Raffles Instn — not in the list')
       expect(button).toBeDisabled()
@@ -558,12 +575,13 @@ describe('ReviewPage', () => {
       })
       api.import.confirmJobPaper.mockResolvedValue({ paper_id: 7, job_status: 'review_ready', questions: [] })
       renderPage()
-      const button = await screen.findByRole('button', { name: /Confirm paper/ })
+      const button = await screen.findByRole('button', { name: /Next: topics/ })
       await userEvent.type(await screen.findByRole('combobox', { name: 'School' }), 'Raffles Instn')
       await userEvent.click(screen.getByRole('option', { name: 'Use “Raffles Instn” as a new school' }))
       expect(screen.queryByText(/Pick a school/)).not.toBeInTheDocument()
       await waitFor(() => expect(button).toBeEnabled())
       await userEvent.click(button)
+      await confirmOnTopicStep()
       expect(api.import.confirmJobPaper).toHaveBeenCalledWith('j1', {
         paper_label: 'q1', ...FILLED, school_id: null, new_school_name: 'Raffles Instn', is_premium: true,
       })
@@ -574,7 +592,7 @@ describe('ReviewPage', () => {
       renderPage()
       expect(await screen.findByRole('combobox', { name: 'School' })).toHaveValue('RI')
       expect(screen.queryByText(/— not in the list/)).not.toBeInTheDocument()
-      await waitFor(() => expect(screen.getByRole('button', { name: /Confirm paper/ })).toBeEnabled())
+      await waitFor(() => expect(screen.getByRole('button', { name: /Next: topics/ })).toBeEnabled())
     })
 
     it('mirrors sidebar edits to the server, debounced', async () => {
@@ -586,7 +604,7 @@ describe('ReviewPage', () => {
       fireEvent.change(paperNo, { target: { value: '2' } })
       expect(api.import.savePaperMetadata).not.toHaveBeenCalled()
       await waitFor(() => expect(api.import.savePaperMetadata).toHaveBeenCalledTimes(1), { timeout: 3000 })
-      expect(api.import.savePaperMetadata).toHaveBeenCalledWith('j1', 'q1', { ...FILLED, paper_number: '2' })
+      expect(api.import.savePaperMetadata).toHaveBeenCalledWith('j1', 'q1', { ...FILLED, paper_number: '2', is_premium: true })
     })
 
     it('skipping the last undecided paper leaves for the review queue', async () => {
@@ -633,9 +651,10 @@ describe('ReviewPage', () => {
       api.import.confirmJobPaper.mockResolvedValue({ paper_id: 7, job_status: 'review_ready', questions: [] })
       renderPage()
       expect(await screen.findByText(/Q2 has no answers/)).toHaveTextContent(/answer-box editor, or confirm anyway/)
-      const button = await screen.findByRole('button', { name: /Confirm paper/ })
+      const button = await screen.findByRole('button', { name: /Next: topics/ })
       await waitFor(() => expect(button).toBeEnabled())
       await userEvent.click(button)
+      await confirmOnTopicStep()
       expect(api.import.confirmJobPaper).toHaveBeenCalled()
     })
 
@@ -695,7 +714,7 @@ describe('ReviewPage', () => {
     it('shows no Pairing block on a partly answered question paper', async () => {
       api.import.review.mockResolvedValue(TWO)
       renderPage()
-      await screen.findByRole('button', { name: /Confirm paper/ })
+      await screen.findByRole('button', { name: /Next: topics/ })
       expect(screen.queryByRole('region', { name: 'Pairing' })).not.toBeInTheDocument()
     })
 
@@ -704,7 +723,7 @@ describe('ReviewPage', () => {
       const bare = { ...TWO.proposal.papers[0], questions: TWO.proposal.papers[0].questions.map(none) }
       api.import.review.mockResolvedValue({ ...TWO, proposal: { ...TWO.proposal, papers: [bare] } })
       renderPage()
-      await screen.findByRole('button', { name: /Confirm paper/ })
+      await screen.findByRole('button', { name: /Next: topics/ })
       expect(screen.queryByText(/have no answers|has no answers/)).not.toBeInTheDocument()
     })
 
@@ -713,9 +732,10 @@ describe('ReviewPage', () => {
       api.import.confirmJobPaper.mockRejectedValue({ message: 'Paper q1 was already confirmed' })
       renderPage()
       await screen.findByAltText('Page 2')
-      const button = await screen.findByRole('button', { name: /Confirm paper/ })
+      const button = await screen.findByRole('button', { name: /Next: topics/ })
       await waitFor(() => expect(button).toBeEnabled())
       await userEvent.click(button)
+      await confirmOnTopicStep()
       expect(await screen.findByText('Paper q1 was already confirmed')).toBeInTheDocument()
     })
   })
@@ -743,7 +763,7 @@ describe('ReviewPage', () => {
       const list = screen.getByRole('complementary', { name: 'Questions' })
       expect(within(list).getByText('Answer 1')).toBeInTheDocument()
       expect(within(list).getByText('Answer 2')).toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: /Confirm paper/ })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /Next: topics/ })).not.toBeInTheDocument()
       expect(await screen.findByText('No match found')).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Match this paper…' })).toBeEnabled()
       expect(screen.getByRole('button', { name: 'Skip this paper' })).toBeEnabled()
@@ -844,7 +864,7 @@ describe('ReviewPage: a question booklet reviewed with its answer booklet', () =
     const questions = within(screen.getByRole('complementary', { name: 'Questions' }))
     expect(await questions.findByRole('button', { name: 'Open answer 1' })).toBeInTheDocument()
     expect(questions.getByText('No answer')).toBeInTheDocument()  // question 2: no answer 2 in the booklet
-    expect(screen.getByRole('button', { name: /Confirm paper and answers/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Next: topics/ })).toBeInTheDocument()
     await userEvent.click(questions.getByRole('button', { name: 'Open answer 1' }))
     expect(screen.getByRole('button', { name: /Answers · soln\.pdf/ })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByAltText('Page 6')).toBeInTheDocument()
@@ -861,9 +881,10 @@ describe('ReviewPage: a question booklet reviewed with its answer booklet', () =
     await userEvent.click(screen.getByRole('button', { name: /Questions · scan\.pdf/ }))
     // the answer is gone from question 1
     expect(within(screen.getByRole('complementary', { name: 'Questions' })).getAllByText('No answer')).toHaveLength(2)
-    const button = screen.getByRole('button', { name: /Confirm paper/ })
+    const button = screen.getByRole('button', { name: /Next: topics/ })
     await waitFor(() => expect(button).toBeEnabled())
     await userEvent.click(button)
+    await confirmOnTopicStep()
     await waitFor(() => expect(api.import.confirmJobPaper).toHaveBeenCalled())
     expect(api.import.saveProposal).toHaveBeenCalledWith('j2', { papers: [{ questions: [{ number: 1, question_rects: [], answer_rects: [], flags: [] }], orphan_answers: [] }] })
     expect(api.import.saveProposal).not.toHaveBeenCalledWith('j1', expect.anything())
@@ -906,5 +927,399 @@ describe('ReviewPage: a question booklet reviewed with its answer booklet', () =
     await userEvent.click(await screen.findByRole('button', { name: 'This is an answer booklet' }))
     await waitFor(() => expect(api.import.switchPaperRole).toHaveBeenCalledWith('j1', 'q1', 'answer_only'))
     await waitFor(() => expect(api.import.review).toHaveBeenCalledTimes(2))  // loaded again
+  })
+})
+
+describe('ReviewPage: the topic step', () => {
+  const FILLED = { subject_id: 1, stream_id: 2, level_id: 3, school_id: 4, exam_type_id: 5, year: 2024, paper_number: '1' }
+  const TOPIC_LIST = [{ id: 10, name: 'Algebra', topic_number: 1, subtopics: [{ id: 100, name: 'Linear equations' }] }]
+  const TOPICS = {
+    ...REVIEW,
+    filename_metadata: FILLED,
+    proposal: {
+      ...REVIEW.proposal,
+      papers: [
+        { ...REVIEW.proposal.papers[0], key: 'q1', outcome: null },
+        { ...REVIEW.proposal.papers[0], label: 'q2', answer_label: 'a2', key: 'q2', outcome: null },
+      ],
+    },
+  }
+  const withDraft = (draft, extra = {}) => ({ ...TOPICS, topic_drafts: { q1: draft }, ...extra })
+  const entry = parts => ({ source: 'admin', fingerprint: 'f', parts })
+
+  function Search() {
+    return <div data-testid="search">{useLocation().search}</div>
+  }
+
+  function renderAt(url) {
+    return render(
+      <MemoryRouter initialEntries={[url]}>
+        <Routes>
+          <Route path="/admin/import/jobs/:jobId/review" element={<><ReviewPage /><Search /></>} />
+          <Route path="/admin/import/review" element={<Where />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+  }
+  const TOPIC_URL = '/admin/import/jobs/j1/review?paper=q1&step=topics'
+
+  beforeEach(() => {
+    api.import.review.mockResolvedValue(TOPICS)
+    api.topics.list.mockResolvedValue(TOPIC_LIST)
+    api.import.saveTopicDraft.mockResolvedValue({})
+    api.import.saveProposal.mockResolvedValue({ saved: true })
+    api.import.savePaperMetadata.mockResolvedValue({ saved: true })
+  })
+
+  it('Next: topics opens the topic step at its own URL, with each question’s images, without confirming', async () => {
+    renderAt('/admin/import/jobs/j1/review')
+    const next = await screen.findByRole('button', { name: /Next: topics/ })
+    await waitFor(() => expect(next).toBeEnabled())
+    await userEvent.click(next)
+    const q1 = await screen.findByRole('region', { name: 'Question 1' })
+    expect(within(q1).getByAltText('Question 1, box 1')).toHaveAttribute('src', 'https://s3/p2.webp')
+    expect(screen.getByTestId('search')).toHaveTextContent('?paper=q1&step=topics')
+    expect(api.import.confirmJobPaper).not.toHaveBeenCalled()
+  })
+
+  it('reopens on the topic step after a reload, with the saved draft', async () => {
+    api.import.review.mockResolvedValue(withDraft({
+      1: entry([{ label: '(a)', marks: 2, topic_assignments: [{ topic_id: 10, subtopics: [{ subtopic_id: 100 }] }] }]),
+    }))
+    renderAt(TOPIC_URL)
+    const q1 = await screen.findByRole('region', { name: 'Question 1' })
+    expect(within(q1).getByLabelText('Part 1 label')).toHaveValue('(a)')
+    expect(within(q1).getByLabelText('Part 1 marks')).toHaveValue(2)
+    expect(await within(q1).findByText(/Linear equations/)).toBeInTheDocument()
+    const q2 = screen.getByRole('region', { name: 'Question 2' })
+    expect(within(q2).getByLabelText('Part 1 label')).toHaveValue('')
+    expect(api.import.saveTopicDraft).not.toHaveBeenCalled()
+  })
+
+  it('Next: topics saves the details with the premium choice before opening the step', async () => {
+    renderAt('/admin/import/jobs/j1/review')
+    const next = await screen.findByRole('button', { name: /Next: topics/ })
+    await userEvent.click(screen.getByRole('checkbox', { name: /premium/i }))
+    await waitFor(() => expect(next).toBeEnabled())
+    await userEvent.click(next)
+    await screen.findByRole('region', { name: 'Question 1' })
+    expect(api.import.savePaperMetadata).toHaveBeenLastCalledWith('j1', 'q1', expect.objectContaining({ ...FILLED, is_premium: false }))
+  })
+
+  it('stays on the boxes and shows why when the details cannot be saved', async () => {
+    api.import.savePaperMetadata.mockRejectedValue({ message: "Stream 'G3' and level 'Pri 5' belong to different school levels" })
+    renderAt('/admin/import/jobs/j1/review')
+    const next = await screen.findByRole('button', { name: /Next: topics/ })
+    await waitFor(() => expect(next).toBeEnabled())
+    await userEvent.click(next)
+    expect(await screen.findByText(/belong to different school levels/)).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Question 1' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('search')).not.toHaveTextContent('step=topics')
+  })
+
+  it('keeps the premium choice the admin saved across a reload of the step', async () => {
+    api.import.confirmJobPaper.mockResolvedValue({ paper_id: 7, job_status: 'review_ready', questions: [] })
+    api.import.review.mockResolvedValue({ ...TOPICS, saved_metadata: { q1: { ...FILLED, new_school_name: null, is_premium: false } } })
+    renderAt(TOPIC_URL)
+    await confirmOnTopicStep()
+    expect(api.import.confirmJobPaper).toHaveBeenCalledWith('j1', expect.objectContaining({ paper_label: 'q1', is_premium: false }))
+  })
+
+  it('pre-fills from the details the admin saved, not the cover', async () => {
+    api.import.review.mockResolvedValue({ ...TOPICS, saved_metadata: { q1: { ...FILLED, stream_id: 7, new_school_name: null } } })
+    renderAt(TOPIC_URL)
+    await screen.findByRole('region', { name: 'Question 1' })
+    await waitFor(() => expect(api.topics.list).toHaveBeenCalledWith(1, 7))
+  })
+
+  it('saves an edit to the topic draft, debounced, and says so', async () => {
+    renderAt(TOPIC_URL)
+    const q2 = await screen.findByRole('region', { name: 'Question 2' })
+    fireEvent.change(within(q2).getByLabelText('Part 1 marks'), { target: { value: '5' } })
+    const status = screen.getByRole('status', { name: 'Topic draft' })
+    expect(status).toHaveTextContent('Saving')
+    expect(api.import.saveTopicDraft).not.toHaveBeenCalled()
+    await waitFor(() => expect(status).toHaveTextContent('Saved'), { timeout: 3000 })
+    expect(api.import.saveTopicDraft).toHaveBeenCalledTimes(1)
+    expect(api.import.saveTopicDraft).toHaveBeenCalledWith('j1', 'q1', 2, [{ label: '', marks: 5, topic_assignments: [] }])
+  })
+
+  it('says when a save failed', async () => {
+    api.import.saveTopicDraft.mockRejectedValue({ message: 'A confirmed job’s topics cannot be edited' })
+    renderAt(TOPIC_URL)
+    const q1 = await screen.findByRole('region', { name: 'Question 1' })
+    fireEvent.change(within(q1).getByLabelText('Part 1 label'), { target: { value: '(a)' } })
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Topic draft' })).toHaveTextContent('Not saved'), { timeout: 3000 })
+    expect(screen.getByText(/topics cannot be edited/)).toBeInTheDocument()
+  })
+
+  it('Confirm saves a pending edit first, then confirms and moves on to the next paper', async () => {
+    api.import.confirmJobPaper.mockResolvedValue({ paper_id: 7, job_status: 'review_ready', questions: [] })
+    renderAt(TOPIC_URL)
+    const q1 = await screen.findByRole('region', { name: 'Question 1' })
+    fireEvent.change(within(q1).getByLabelText('Part 1 marks'), { target: { value: '3' } })
+    await userEvent.click(screen.getByRole('button', { name: /^Confirm paper/ }))
+    await waitFor(() => expect(api.import.confirmJobPaper).toHaveBeenCalledWith('j1', {
+      paper_label: 'q1', ...FILLED, year: 2024, paper_number: '1', is_premium: true,
+    }))
+    expect(api.import.saveTopicDraft).toHaveBeenCalledWith('j1', 'q1', 1, [{ label: '', marks: 3, topic_assignments: [] }])
+    expect(api.import.saveTopicDraft.mock.invocationCallOrder[0]).toBeLessThan(api.import.confirmJobPaper.mock.invocationCallOrder[0])
+    expect(await screen.findByRole('tab', { name: /q1 \/ a1/ })).toHaveTextContent('(confirmed)')
+    expect(screen.getByRole('tab', { name: /q2 \/ a2/ })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByTestId('search')).not.toHaveTextContent('step=topics')
+  })
+
+  it('does not confirm when the last edit could not be saved', async () => {
+    api.import.saveTopicDraft.mockRejectedValue({ message: 'Network down' })
+    renderAt(TOPIC_URL)
+    const q1 = await screen.findByRole('region', { name: 'Question 1' })
+    fireEvent.change(within(q1).getByLabelText('Part 1 marks'), { target: { value: '3' } })
+    await userEvent.click(screen.getByRole('button', { name: /^Confirm paper/ }))
+    expect(await screen.findByText('Network down')).toBeInTheDocument()
+    expect(api.import.confirmJobPaper).not.toHaveBeenCalled()
+  })
+
+  it('holds Confirm while a chip names a deleted topic', async () => {
+    api.import.review.mockResolvedValue(withDraft({ 1: entry([{ label: '', marks: 1, topic_assignments: [{ topic_id: 99, subtopics: [] }] }]) }))
+    renderAt(TOPIC_URL)
+    expect(await screen.findByText('Deleted topic — remove or replace')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Confirm paper/ })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Remove topic' }))
+    expect(screen.getByRole('button', { name: /^Confirm paper/ })).toBeEnabled()
+  })
+
+  describe('Confirm without finishing topics', () => {
+    const withoutFinishing = () => screen.getByRole('button', { name: 'Confirm without finishing topics' })
+    let ask
+    beforeEach(() => {
+      ask = vi.spyOn(window, 'confirm')
+      api.import.confirmJobPaper.mockResolvedValue({ paper_id: 7, job_status: 'review_ready', questions: [] })
+    })
+    afterEach(() => ask.mockRestore())
+
+    it('asks, then saves a pending edit and confirms the paper while a question is still labelling', async () => {
+      ask.mockReturnValue(true)
+      api.import.labelTopicDraftQuestion.mockReturnValue(new Promise(() => {}))
+      api.import.review.mockResolvedValue(withDraft({ 1: entry([{ label: '(a)', marks: 2, topic_assignments: [] }]) }))
+      renderAt(TOPIC_URL)
+      const q1 = await screen.findByRole('region', { name: 'Question 1' })
+      await within(screen.getByRole('region', { name: 'Question 2' })).findByText(/Labeling/)
+      fireEvent.change(within(q1).getByLabelText('Part 1 marks'), { target: { value: '3' } })
+      expect(screen.getByRole('button', { name: /^Confirm paper/ })).toBeDisabled()
+      await userEvent.click(withoutFinishing())
+      expect(ask).toHaveBeenCalledTimes(1)
+      await waitFor(() => expect(api.import.confirmJobPaper).toHaveBeenCalledWith('j1', {
+        paper_label: 'q1', ...FILLED, year: 2024, paper_number: '1', is_premium: true,
+      }))
+      expect(api.import.saveTopicDraft).toHaveBeenCalledWith('j1', 'q1', 1, [{ label: '(a)', marks: 3, topic_assignments: [] }])
+      expect(api.import.saveTopicDraft.mock.invocationCallOrder[0]).toBeLessThan(api.import.confirmJobPaper.mock.invocationCallOrder[0])
+      expect(await screen.findByRole('tab', { name: /q1 \/ a1/ })).toHaveTextContent('(confirmed)')
+    })
+
+    it('does nothing when the admin cancels the prompt', async () => {
+      ask.mockReturnValue(false)
+      renderAt(TOPIC_URL)
+      const q1 = await screen.findByRole('region', { name: 'Question 1' })
+      fireEvent.change(within(q1).getByLabelText('Part 1 marks'), { target: { value: '3' } })
+      await userEvent.click(withoutFinishing())
+      expect(ask).toHaveBeenCalledTimes(1)
+      expect(api.import.saveTopicDraft).not.toHaveBeenCalled()
+      expect(screen.getByRole('status', { name: 'Topic draft' })).toHaveTextContent('Saving')
+      expect(api.import.confirmJobPaper).not.toHaveBeenCalled()
+      expect(screen.getByRole('region', { name: 'Question 1' })).toBeInTheDocument()
+    })
+
+    it('is held, like Confirm, while a chip names a deleted topic', async () => {
+      api.import.review.mockResolvedValue(withDraft({ 1: entry([{ label: '', marks: 1, topic_assignments: [{ topic_id: 99, subtopics: [] }] }]) }))
+      renderAt(TOPIC_URL)
+      expect(await screen.findByText('Deleted topic — remove or replace')).toBeInTheDocument()
+      expect(withoutFinishing()).toBeDisabled()
+    })
+
+    it('shows the server’s refusal of the confirm', async () => {
+      ask.mockReturnValue(true)
+      api.import.confirmJobPaper.mockRejectedValue({ message: 'Question 1: Invalid topic_id 10' })
+      renderAt(TOPIC_URL)
+      await screen.findByRole('region', { name: 'Question 1' })
+      await userEvent.click(withoutFinishing())
+      expect(await screen.findByText('Question 1: Invalid topic_id 10')).toBeInTheDocument()
+    })
+  })
+
+  describe('AI labelling', () => {
+    const SUGGESTED = { label: '(i)', marks: 4, topic_assignments: [{ topic_id: 10, subtopics: [{ subtopic_id: 100 }] }] }
+    const Q1_DRAFT = { 1: entry([{ label: '(a)', marks: 2, topic_assignments: [] }]) }
+    const confirmButton = () => screen.getByRole('button', { name: /^Confirm paper/ })
+
+    it('labels only the questions without a draft entry and shows what the AI suggested', async () => {
+      api.import.review.mockResolvedValue(withDraft(Q1_DRAFT))
+      api.import.labelTopicDraftQuestion.mockResolvedValue({ parts: [SUGGESTED], source: 'ai', saved: true })
+      renderAt(TOPIC_URL)
+      const q2 = await screen.findByRole('region', { name: 'Question 2' })
+      await waitFor(() => expect(within(q2).getByLabelText('Part 1 label')).toHaveValue('(i)'))
+      expect(within(q2).getByLabelText('Part 1 marks')).toHaveValue(4)
+      expect(within(q2).getByText('Suggested')).toBeInTheDocument()
+      expect(await within(q2).findByText(/Linear equations/)).toBeInTheDocument()
+      expect(api.import.labelTopicDraftQuestion).toHaveBeenCalledTimes(1)
+      expect(api.import.labelTopicDraftQuestion).toHaveBeenCalledWith('j1', 'q1', 2, expect.anything())
+      const q1 = screen.getByRole('region', { name: 'Question 1' })
+      expect(within(q1).getByLabelText('Part 1 label')).toHaveValue('(a)')
+      expect(api.import.saveTopicDraft).not.toHaveBeenCalled()  // the server kept the suggestion already
+    })
+
+    it('holds Confirm while a question is labelling', async () => {
+      let finish
+      api.import.labelTopicDraftQuestion.mockReturnValue(new Promise(resolve => { finish = resolve }))
+      api.import.review.mockResolvedValue(withDraft(Q1_DRAFT))
+      renderAt(TOPIC_URL)
+      const q2 = await screen.findByRole('region', { name: 'Question 2' })
+      expect(await within(q2).findByText(/Labeling/)).toBeInTheDocument()
+      expect(confirmButton()).toBeDisabled()
+      finish({ parts: [SUGGESTED], source: 'ai', saved: true })
+      await waitFor(() => expect(confirmButton()).toBeEnabled())
+    })
+
+    it('Re-run AI replaces the question’s draft with the new suggestion, saved at once', async () => {
+      api.import.review.mockResolvedValue(withDraft({ ...Q1_DRAFT, 2: entry([{ label: '', marks: 1, topic_assignments: [] }]) }))
+      // The admin's entry is never overwritten by the label route itself: the page saves the suggestion.
+      api.import.labelTopicDraftQuestion.mockResolvedValue({ parts: [SUGGESTED], source: 'ai', saved: false, reason: 'admin' })
+      renderAt(TOPIC_URL)
+      const q1 = await screen.findByRole('region', { name: 'Question 1' })
+      expect(api.import.labelTopicDraftQuestion).not.toHaveBeenCalled()
+      await userEvent.click(within(q1).getByRole('button', { name: 'Re-run AI' }))
+      await waitFor(() => expect(within(q1).getByLabelText('Part 1 label')).toHaveValue('(i)'))
+      expect(api.import.labelTopicDraftQuestion).toHaveBeenCalledWith('j1', 'q1', 1, expect.anything())
+      // Not after the edit debounce: leaving the step at once must not lose it.
+      expect(api.import.saveTopicDraft).toHaveBeenCalledWith('j1', 'q1', 1, [SUGGESTED])
+    })
+
+    it('leaves an entry the admin wrote meanwhile alone when the first labelling lands', async () => {
+      api.import.review.mockResolvedValue(withDraft(Q1_DRAFT))
+      api.import.labelTopicDraftQuestion.mockResolvedValue({ parts: [SUGGESTED], source: 'ai', saved: false, reason: 'admin' })
+      renderAt(TOPIC_URL)
+      const q2 = await screen.findByRole('region', { name: 'Question 2' })
+      await waitFor(() => expect(within(q2).queryByText(/Labeling/)).not.toBeInTheDocument())
+      expect(within(q2).getByLabelText('Part 1 label')).toHaveValue('')
+      expect(within(q2).queryByText('Suggested')).not.toBeInTheDocument()
+      expect(api.import.saveTopicDraft).not.toHaveBeenCalled()
+    })
+
+    it('discards a suggestion for boxes that changed meanwhile and labels the question again', async () => {
+      api.import.review.mockResolvedValue(withDraft(Q1_DRAFT))
+      api.import.labelTopicDraftQuestion
+        .mockResolvedValueOnce({ parts: [{ label: '(old)', marks: 9, topic_assignments: [] }], source: 'ai', saved: false, reason: 'stale' })
+        .mockResolvedValueOnce({ parts: [SUGGESTED], source: 'ai', saved: true, reason: null })
+      renderAt(TOPIC_URL)
+      const q2 = await screen.findByRole('region', { name: 'Question 2' })
+      expect(await within(q2).findByText('Suggested')).toBeInTheDocument()
+      expect(within(q2).getByLabelText('Part 1 label')).toHaveValue('(i)')
+      expect(api.import.labelTopicDraftQuestion).toHaveBeenCalledTimes(2)
+      expect(api.import.labelTopicDraftQuestion).toHaveBeenNthCalledWith(2, 'j1', 'q1', 2, expect.anything())
+      expect(api.import.saveTopicDraft).not.toHaveBeenCalled()
+    })
+
+    it('discards a stale suggestion for a question the admin has since edited, without labelling again', async () => {
+      let finish
+      api.import.review.mockResolvedValue(withDraft(Q1_DRAFT))
+      api.import.labelTopicDraftQuestion.mockReturnValue(new Promise(resolve => { finish = resolve }))
+      renderAt(TOPIC_URL)
+      const q2 = await screen.findByRole('region', { name: 'Question 2' })
+      await within(q2).findByText(/Labeling/)
+      fireEvent.change(within(q2).getByLabelText('Part 1 marks'), { target: { value: '6' } })
+      finish({ parts: [SUGGESTED], source: 'ai', saved: false, reason: 'stale' })
+      await waitFor(() => expect(confirmButton()).toBeEnabled())
+      expect(within(q2).getByLabelText('Part 1 marks')).toHaveValue(6)
+      expect(api.import.labelTopicDraftQuestion).toHaveBeenCalledTimes(1)
+    })
+
+    it('shows a failed labelling, and Retry labels the question again', async () => {
+      api.import.review.mockResolvedValue(withDraft(Q1_DRAFT))
+      api.import.labelTopicDraftQuestion
+        .mockRejectedValueOnce({ message: 'AI topic labeling is rate limited — please retry in a moment.' })
+        .mockResolvedValueOnce({ parts: [SUGGESTED], source: 'ai', saved: true })
+      renderAt(TOPIC_URL)
+      const q2 = await screen.findByRole('region', { name: 'Question 2' })
+      expect(await within(q2).findByText(/rate limited/)).toBeInTheDocument()
+      expect(confirmButton()).toBeEnabled()
+      await userEvent.click(within(q2).getByRole('button', { name: 'Retry' }))
+      expect(await within(q2).findByText('Suggested')).toBeInTheDocument()
+      expect(within(q2).getByLabelText('Part 1 label')).toHaveValue('(i)')
+      expect(api.import.labelTopicDraftQuestion).toHaveBeenCalledTimes(2)
+    })
+
+    it('keeps an edit made while the question was labelling', async () => {
+      let finish
+      api.import.labelTopicDraftQuestion.mockReturnValue(new Promise(resolve => { finish = resolve }))
+      api.import.review.mockResolvedValue(withDraft(Q1_DRAFT))
+      renderAt(TOPIC_URL)
+      const q2 = await screen.findByRole('region', { name: 'Question 2' })
+      await within(q2).findByText(/Labeling/)
+      fireEvent.change(within(q2).getByLabelText('Part 1 marks'), { target: { value: '6' } })
+      finish({ parts: [SUGGESTED], source: 'ai', saved: true })
+      await waitFor(() => expect(confirmButton()).toBeEnabled())
+      expect(within(q2).getByLabelText('Part 1 marks')).toHaveValue(6)
+      expect(within(q2).getByLabelText('Part 1 label')).toHaveValue('')
+    })
+  })
+
+  it('shows the server’s refusal of a confirm', async () => {
+    api.import.confirmJobPaper.mockRejectedValue({ message: 'Question 1: Invalid topic_id 10' })
+    renderAt(TOPIC_URL)
+    await screen.findByRole('region', { name: 'Question 1' })
+    await userEvent.click(screen.getByRole('button', { name: /^Confirm paper/ }))
+    expect(await screen.findByText('Question 1: Invalid topic_id 10')).toBeInTheDocument()
+  })
+
+  it('after confirming a linked pair, says which answers were attached, then moves on', async () => {
+    api.import.review.mockResolvedValue({ ...TOPICS, matches: { q1: { filename: 'answers.pdf', paper_key: 'a1', job_id: 'j2' } } })
+    api.import.confirmJobPaper.mockResolvedValue({
+      paper_id: 7, job_status: 'confirmed', questions: [],
+      answers_from: { job_id: 'j2', filename: 'answers.pdf', paper_key: 'a1', attached: [1, 2] }, unmatched: [9],
+    })
+    renderAt(TOPIC_URL)
+    await userEvent.click(await screen.findByRole('button', { name: /Confirm paper and answers/ }))
+    expect(await screen.findByText(/Attached answers for questions 1, 2 from answers\.pdf \(a1\)/)).toBeInTheDocument()
+    expect(screen.getByText(/Answers for question 9 matched no question/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/admin/import/review'))
+  })
+
+  it('Back to boxes leaves the topic step for the boxes and details, and Next: topics returns', async () => {
+    renderAt(TOPIC_URL)
+    await screen.findByRole('region', { name: 'Question 1' })
+    await userEvent.click(screen.getByRole('link', { name: /Back to boxes/ }))
+    const next = await screen.findByRole('button', { name: /Next: topics/ })
+    expect(screen.queryByRole('region', { name: 'Question 1' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('search')).toHaveTextContent('?paper=q1')
+    expect(screen.getByTestId('search')).not.toHaveTextContent('step=topics')
+    await waitFor(() => expect(next).toBeEnabled())
+    await userEvent.click(next)
+    expect(await screen.findByRole('region', { name: 'Question 1' })).toBeInTheDocument()
+  })
+
+  it('returning to the topic step shows only the entries the server kept after the edits', async () => {
+    const labelled = n => entry([{ label: `(q${n})`, marks: n, topic_assignments: [] }])
+    api.import.review.mockResolvedValue(withDraft({ 1: labelled(1), 2: labelled(2) }))
+    renderAt(TOPIC_URL)
+    const q2 = await screen.findByRole('region', { name: 'Question 2' })
+    expect(within(q2).getByLabelText('Part 1 label')).toHaveValue('(q2)')
+    await userEvent.click(screen.getByRole('link', { name: /Back to boxes/ }))
+    // Meanwhile question 2's boxes changed: the server dropped its entry.
+    api.import.review.mockResolvedValue(withDraft({ 1: labelled(1) }))
+    const next = await screen.findByRole('button', { name: /Next: topics/ })
+    await waitFor(() => expect(next).toBeEnabled())
+    await userEvent.click(next)
+    const q1 = await screen.findByRole('region', { name: 'Question 1' })
+    expect(within(q1).getByLabelText('Part 1 label')).toHaveValue('(q1)')
+    expect(within(screen.getByRole('region', { name: 'Question 2' })).getByLabelText('Part 1 label')).toHaveValue('')
+  })
+
+  it('ignores the topic step for a paper already decided', async () => {
+    api.import.review.mockResolvedValue({
+      ...TOPICS, proposal: { ...TOPICS.proposal, papers: [{ ...TOPICS.proposal.papers[0], outcome: 'confirmed' }, TOPICS.proposal.papers[1]] },
+    })
+    renderAt(TOPIC_URL)
+    expect(await screen.findByText('This paper was confirmed.')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Question 1' })).not.toBeInTheDocument()
   })
 })

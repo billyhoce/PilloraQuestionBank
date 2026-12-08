@@ -2,9 +2,10 @@
 
 The admin's reviewed rectangles (``proposal_edited`` if there is one, else ``proposal``) are
 cropped out of the job's ``source.pdf`` into page images and handed to the Manual flow's own
-``confirm_import``, unchanged. A scanned page the pipeline straightened (its proposal page has
-``straightened_deg``) is rotated by that angle before it is cropped, since its rectangles were
-drawn on the straightened page. See docs/features/auto-import.md ("Deciding each paper") and docs/features/qa-pairing.md.
+``confirm_import``, unchanged; each question's parts come from the paper's topic draft (#100). A
+scanned page the pipeline straightened (its proposal page has ``straightened_deg``) is rotated by
+that angle before it is cropped, since its rectangles were drawn on the straightened page. See
+docs/features/auto-import.md ("Deciding each paper") and docs/features/qa-pairing.md.
 """
 
 import uuid
@@ -23,19 +24,13 @@ from app.services.ingest_events import add_event
 from app.services.ingest_jobs import job_prefix
 from app.services.ingest_papers import create_new_school, get_row, learn_school_alias, set_metadata, set_status
 from app.services.paper_admin import apply_page_changes, commit_with_page_moves
+from app.services.question_parts import set_question_parts
+from app.services.review_errors import ReviewActionError
+from app.services.topic_draft import clear_draft, draft_parts_for_confirm
 from app.storage.object_store import ObjectStore
 from app.storage.s3_client import delete_object, put_image
 
 CROP_DPI = 300
-
-
-class ReviewActionError(Exception):
-    """A confirm/skip the job's state or the paper does not allow; ``status`` is the HTTP code."""
-
-    def __init__(self, status: int, message: str):
-        super().__init__(message)
-        self.status = status
-        self.message = message
 
 
 def paper_key(paper: dict, index: int) -> str:
@@ -283,6 +278,12 @@ def confirm_job_paper(
             job.id, key, partner_job.id,
         )
         partner = partner_job = None
+    # The topic draft becomes the questions' parts (#100); a bad entry refuses the whole confirm
+    # here, before any image is cut.
+    draft_parts, valid_topics = draft_parts_for_confirm(
+        db, get_row(db, job, key), {q["number"] for q in paper_data["questions"]},
+        metadata.get("subject_id"), metadata.get("stream_id"),
+    )
     try:  # a school typed as new is created now, in the confirm's transaction (#87)
         metadata = create_new_school(db, metadata)
     except ValueError as e:
@@ -316,6 +317,13 @@ def confirm_job_paper(
         # job's outcome (and the answer job's) commit together or not at all.
         nonlocal settled, answers_settled
         paper.source_job_id = job_id
+        for question in paper.questions:
+            parts = draft_parts.get(question.question_number)
+            if parts is not None:  # else it keeps the one blank part confirm_import gave it
+                question.parts.clear()  # that blank part, through the session so it forgets it
+                db.flush()
+                set_question_parts(db, question.id, parts, valid_topics)
+                db.expire(question, ["parts"])
         settled = _record(job, key, "confirmed", paper.id)
         set_metadata(db, job, key, metadata)  # what the admin confirmed (admin-sourced if it differs)
         learn_school_alias(db, job, key, paper.school_id)
@@ -390,6 +398,7 @@ def skip_job_paper(job: IngestJob, key: str, db: Any, store: ObjectStore, admin:
     source_key = job.source_key
     settled = _record(job, key, "skipped", None)
     set_status(db, job, key, "skipped")
+    clear_draft(get_row(db, job, key))  # never imported: its topic draft has nowhere to go (#102)
     _release_link(db, job, key)
     add_event(db, job_id, "paper_skipped", actor_user_id=getattr(admin, "id", None), paper_label=key, job_settled=settled)
     db.commit()

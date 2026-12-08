@@ -39,7 +39,7 @@ pending matching, paired review)
   raises a warning (paper and job level), so question-only booklets are flagged.
 - On the review page an answer-only paper lists "Answer N (k rectangles)", shows "These are answers
   only…", and has the [Pairing block](#the-pairing-block-and-match-this-paper) and **Skip** instead of
-  the metadata sidebar and **Confirm**.
+  the metadata sidebar and **Next: topics**.
 - An answer-only paper is never confirmed as a paper. It is attached to a bank paper, linked to a
   pending question paper, or skipped.
 - A paper with no questions at all can only be skipped.
@@ -106,7 +106,7 @@ about, never blocked, except where noted.
   target again.
 - **Partly answered question paper:** the review queue card and the review page say "Q5–Q7 have no
   answers"; the review page adds "Add them with the answer-box editor, or confirm anyway." above an
-  enabled **Confirm paper**.
+  enabled **Next: topics**.
 - **Linked pair:** judged as it will be confirmed (the questions the linked answers land on, by the
   pair's [mapping](#the-answer-mapping-table)); warns when the result is partial. A question paper with
   no answers at all is not warned about; it needs a partner instead.
@@ -332,8 +332,9 @@ A question paper linked to an answer-only paper is reviewed with it, on the ques
   else by number) as thumbnails, "A3 · p5"; clicking one opens it in the answer booklet, selected.
   A question no answer lands on says "No answer". Edits to either booklet show at once.
 - **Sidebar:** the question paper's Pairing block and details. The partly-answered warning counts the
-  answer booklet's boxes as they stand. **Confirm paper and answers** saves both booklets' pending
-  edits, then confirms ([Confirming a linked pair](#confirming-a-linked-pair)).
+  answer booklet's boxes as they stand. **Next: topics** saves both booklets' pending edits and opens
+  the question paper's topic step, whose **Confirm paper and answers** confirms both
+  ([Confirming a linked pair](#confirming-a-linked-pair)).
 - **Opening the answer booklet itself:** when every undecided paper of it is linked to a question
   paper of another job under review, it opens the pair instead. Otherwise its linked paper says
   "Reviewed together with <file> (<key>)" with **Open pair**.
@@ -406,8 +407,8 @@ also attaches those answers and settles both.
   jobs' outcomes and events (`paper_confirmed` noting the answer job; `paper_attached` noting the
   question job). Each job whose papers are now all decided becomes `confirmed` and its files are
   dropped; a same-job pair is judged after both outcomes are recorded.
-- The review page shows "Attached answers for questions … from <file> (<key>)" and any unplaced
-  numbers above the topic review.
+- The review page then shows "Attached answers for questions … from <file> (<key>)" and any
+  unplaced numbers, and moves on with **Continue**.
 
 ## Known gaps
 

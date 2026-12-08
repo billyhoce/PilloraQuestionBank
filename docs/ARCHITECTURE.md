@@ -53,6 +53,8 @@ flowchart LR
 | `app/main.py` | App setup: router registration, `/api/health`, request-id middleware, DB-unavailable handler |
 | `app/routes/` | HTTP endpoints only, one module per area: `auth`, `users`, `reference`, `questions`, `generate`, `generation_config`, `site_config`, `ingest` (manual + auto import), `papers` (papers editor) |
 | `app/services/` | Business logic shared by routes: auth/OAuth, premium policy, question query + serialization, question parts, paper selection, generation config, site config + About sanitizer, manual import, paper edits, ingest jobs/review/confirm/matching/answer mapping/events |
+| `app/services/ai_labelling.py` | The AI labelling core every labelling route shares: question images + subject and stream in, suggested parts out, failures mapped to one error per HTTP status |
+| `app/services/topic_draft.py`, `app/services/topic_step.py` | A pending auto-import paper's topic draft: its entries, everything that invalidates them, and the checks at confirm; the topic step's actions (save a question's entry, AI-label a question) |
 | `app/schemas/` | Pydantic request/response models |
 | `app/models/orm.py` | SQLAlchemy models for every table |
 | `app/db.py`, `app/deps.py` | DB engine/session; injectable outbound I/O (S3, Claude, pipeline runner) |
@@ -81,13 +83,14 @@ flowchart LR
 | `api/client.js` | Fetch wrapper, friendly error messages, presigned S3 upload, per-resource API calls |
 | `components/` | Shared UI: app shell + menubar, user menu, parts editor, tag combobox, protected image, About-page rich editor, dialogs |
 | `components/browse/` | Filter bar, topic multi-select, question card, question detail modal |
-| `components/generate/` | PDF-safe rich-text editor |
+| `components/generate/` | PDF-safe rich-text editor, Generation settings popup |
 | `context/` | `AuthContext` (session), `SiteConfigContext` (public site settings) |
 | `features/import/` | Auto import, upload queue, review queue, review page, pairing/matching UI, manual import wizard |
 | `features/papers/` | Papers list and paper editor |
 | `features/reference/` | Reference data tabs and modals |
 | `features/users/` | User list and invite modal |
 | `hooks/useQuestionSearch.js` | Filtered, paginated question list shared by Browse and Generate |
+| `hooks/useTopicList.js` | One (subject, stream)'s topic list for the topic pickers: refresh on open, inline create |
 | `pages/`, `pages/admin/` | Route-level pages |
 | `utils/` | Topic formatting, premium checks, user display name, PDF filename |
 
@@ -111,7 +114,7 @@ paths redirect to `/`.
 | `/login`, `/register` | Sign in / register | Public | [auth](./features/auth.md) |
 | `/` | Browse questions | Public | [browse](./features/browse.md) |
 | `/about` | About page (admins edit in place) | Public | [site-config](./features/site-config.md) |
-| `/generate` | Generate a paper | Signed in | [paper-generation](./features/paper-generation.md) |
+| `/generate` | Generate a paper; admins also edit generation settings there | Signed in | [paper-generation](./features/paper-generation.md), [generation-config](./features/generation-config.md) |
 | `/subscribe` | Premium plans (payment stub) | Signed in | [users-and-premium](./features/users-and-premium.md) |
 | `/admin/import` | Redirects to Manual import if one is in progress, else Auto import | Admin | [auto-import](./features/auto-import.md) |
 | `/admin/import/auto` | Drop PDFs, upload queue, processing board | Admin | [auto-import](./features/auto-import.md) |
@@ -121,14 +124,14 @@ paths redirect to `/`.
 | `/admin/papers`, `/admin/papers/:id` | Papers list, paper editor | Admin | [manage-papers](./features/manage-papers.md) |
 | `/admin/reference` | Reference data | Admin | [reference-data](./features/reference-data.md) |
 | `/admin/users` | Users, invites, premium, site settings | Admin | [users-and-premium](./features/users-and-premium.md) |
-| `/admin/generation-config` | Generation presets and cover titles | Admin | [generation-config](./features/generation-config.md) |
 
 - Signed-out visitors on a signed-in page, and non-admins on an admin page, are sent to `/login`.
 - Menubar: Question Bank, Generate Paper, About for everyone; admins also get Reference, Import,
-  Papers, User Management, Generation Config; Normal users get a **Go Premium** link to
+  Papers, User Management; Normal users get a **Go Premium** link to
   `/subscribe`. Signed-in users get an account menu with **Log out** (returns to `/`); signed-out
   visitors get **Log in**.
 - A question opens in a modal over Browse or Generate; there is no question URL.
+- Generation presets and cover titles are edited in an admin-only popup on Generate, not a page.
 
 ## Conventions
 

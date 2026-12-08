@@ -1,3 +1,18 @@
+/** At most one AI labelling call starts per this interval (a paper's questions fan out). */
+export const AI_REQUEST_INTERVAL_MS = 1300
+
+/** A queue that starts each `fn` passed to it at least `intervalMs` after the previous one;
+ *  resolves with what `fn` resolves to. */
+export function createRateLimitedQueue(intervalMs) {
+  let lastStart = 0
+  return (fn) => {
+    const now = Date.now()
+    const wait = Math.max(0, lastStart + intervalMs - now)
+    lastStart = now + wait
+    return new Promise((resolve) => setTimeout(resolve, wait)).then(fn)
+  }
+}
+
 export function buildTopicLookup(topics) {
   const subtopicById = new Map()
   const topicById = new Map()
@@ -8,6 +23,22 @@ export function buildTopicLookup(topics) {
     }
   }
   return { subtopicById, topicById }
+}
+
+/** True when a selection's topic or subtopic is not in the loaded list (deleted
+ *  elsewhere). False while the list is still loading (`lookup` null). */
+export function isSelectionMissing(sel, lookup) {
+  if (!lookup) return false
+  return sel.subtopic_id != null
+    ? !lookup.subtopicById.has(sel.subtopic_id)
+    : !lookup.topicById.has(sel.topic_id)
+}
+
+export const DELETED_TOPICS_SAVE_ERROR = 'Remove or replace deleted topics before saving'
+
+/** True when any part carries a deleted topic or subtopic; saving would be refused. */
+export function partsHaveMissingTopics(parts, lookup) {
+  return (parts || []).some((p) => (p.selected || []).some((sel) => isSelectionMissing(sel, lookup)))
 }
 
 export function selectionsToAssignments(selections) {
@@ -43,6 +74,18 @@ export function partsToPayload(parts) {
     marks: p.marks ?? null,
     topic_assignments: selectionsToAssignments(p.selected || []),
   }))
+}
+
+/** The save endpoints' `parts` (`topic_assignments`, as a topic draft stores them) -> the editor
+ *  shape: one selection per subtopic, or the bare topic when it has none. Always at least one part. */
+export function partsFromPayload(parts) {
+  return partsFromApi((parts || []).map((p) => ({
+    label: p.label,
+    marks: p.marks,
+    selections: (p.topic_assignments || []).flatMap((a) => (a.subtopics?.length
+      ? a.subtopics.map((s) => ({ topic_id: a.topic_id, subtopic_id: s.subtopic_id }))
+      : [{ topic_id: a.topic_id, subtopic_id: null }])),
+  })))
 }
 
 /** Sum of the parts' marks, or null when no part carries any — matches the

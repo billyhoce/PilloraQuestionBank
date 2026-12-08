@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
+import { AUTOSAVE_DELAY_MS } from './autosave'
 import { normalise, toEditPayload } from './proposalReducer'
 
-export const SAVE_DELAY_MS = 800
-
-const NOTHING = { review: null, matches: {}, proposals: {} }
+const NOTHING = { review: null, matches: {}, proposals: {}, topicDrafts: {} }
 
 // One ingest job under review: its proposal (questions by number, boxes in document order; saved
-// so only with the first edit), the box edits saved 800 ms after the last change and on leaving,
-// and its papers' links (`matches`) and automatic matches (`proposals`) by paper key. `jobId`
-// null: nothing (a review page with no linked booklet in another job).
+// so only with the first edit), the box edits saved shortly after the last change and on leaving,
+// its papers' links (`matches`) and automatic matches (`proposals`) by paper key, and each pending
+// paper's topic draft (`topicDrafts`, by paper key, then question number). `jobId` null: nothing (a
+// review page with no linked booklet in another job).
 export default function useJobReview(jobId) {
   // Bumped to load the review again (after a change the server made to the proposal).
   const [version, setVersion] = useState(0)
@@ -32,6 +32,7 @@ export default function useJobReview(jobId) {
           review: { ...r, proposal: { ...r.proposal, papers: r.proposal.papers.map(normalise) } },
           matches: r.matches ?? {},
           proposals: r.proposals ?? {},
+          topicDrafts: r.topic_drafts ?? {},
         })
       })
       .catch(e => { if (live) setError(e.message) })
@@ -72,7 +73,7 @@ export default function useJobReview(jobId) {
     }))
     setSaveState('saving')
     clearTimeout(timer.current)
-    timer.current = setTimeout(flush, SAVE_DELAY_MS)
+    timer.current = setTimeout(flush, AUTOSAVE_DELAY_MS)
   }
 
   // An edit still waiting for its debounce is saved now (the server crops the saved proposal).
@@ -89,6 +90,7 @@ export default function useJobReview(jobId) {
     review, error, setError, saveState,
     matches: current.matches, setMatches: fn => update('matches', fn),
     proposals: current.proposals, setProposals: fn => update('proposals', fn),
+    topicDrafts: current.topicDrafts, setTopicDrafts: fn => update('topicDrafts', fn),
     setPaper, flushPending, markDecided, reload: () => setVersion(v => v + 1),
   }
 }

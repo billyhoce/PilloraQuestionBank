@@ -3,24 +3,16 @@ import { api } from '../../api/client'
 import Spinner from '../../components/Spinner'
 import ErrorBanner from '../../components/ErrorBanner'
 import PartsEditor from '../../components/PartsEditor'
-import { buildTopicLookup, emptyPart, partsFromApi, partsToPayload } from './topicUtils'
-
-const REQUEST_INTERVAL_MS = 1300
-
-function createRateLimitedQueue(intervalMs) {
-  let lastStart = 0
-  return (fn) => {
-    const now = Date.now()
-    const wait = Math.max(0, lastStart + intervalMs - now)
-    lastStart = now + wait
-    return new Promise((resolve) => setTimeout(resolve, wait)).then(fn)
-  }
-}
+import useTopicList from '../../hooks/useTopicList'
+import {
+  AI_REQUEST_INTERVAL_MS, DELETED_TOPICS_SAVE_ERROR, createRateLimitedQueue, emptyPart, partsFromApi,
+  partsHaveMissingTopics, partsToPayload,
+} from './topicUtils'
 
 
 export default function TopicReview({ paperId, questions, subjectId, streamId, onDone, onCancel, cancelLabel = 'Cancel import' }) {
-  const [topics, setTopics] = useState(null)
-  const [topicsError, setTopicsError] = useState(null)
+  const topicList = useTopicList(subjectId, streamId)
+  const { topics, lookup } = topicList
   const [questionState, setQuestionState] = useState(() =>
     Object.fromEntries(questions.map(q => [q.id, { status: 'loading', parts: [emptyPart()], error: null }]))
   )
@@ -28,8 +20,7 @@ export default function TopicReview({ paperId, questions, subjectId, streamId, o
   const [saveError, setSaveError] = useState(null)
   const [expandedImage, setExpandedImage] = useState(null)
 
-  const lookup = useMemo(() => topics ? buildTopicLookup(topics) : null, [topics])
-  const enqueue = useMemo(() => createRateLimitedQueue(REQUEST_INTERVAL_MS), [])
+  const enqueue = useMemo(() => createRateLimitedQueue(AI_REQUEST_INTERVAL_MS), [])
   const abortRef = useRef(null)
 
   const labelQuestion = useCallback(async (qid) => {
@@ -50,12 +41,6 @@ export default function TopicReview({ paperId, questions, subjectId, streamId, o
   }, [enqueue])
 
   useEffect(() => {
-    api.topics.list(subjectId, streamId)
-      .then(setTopics)
-      .catch((e) => setTopicsError(e.message || 'Failed to load topics'))
-  }, [subjectId, streamId])
-
-  useEffect(() => {
     abortRef.current = new AbortController()
     questions.forEach(q => { labelQuestion(q.id) })
     return () => {
@@ -69,6 +54,7 @@ export default function TopicReview({ paperId, questions, subjectId, streamId, o
   }
 
   const anyLoading = Object.values(questionState).some(s => s.status === 'loading')
+  const anyDeleted = Object.values(questionState).some(s => partsHaveMissingTopics(s.parts, lookup))
 
   async function handleSave() {
     setSaving(true)
@@ -87,10 +73,10 @@ export default function TopicReview({ paperId, questions, subjectId, streamId, o
     }
   }
 
-  if (topicsError) {
+  if (!topics && topicList.error) {
     return (
       <div className="p-6">
-        <ErrorBanner message={topicsError} />
+        <ErrorBanner message={topicList.error} />
       </div>
     )
   }
@@ -164,8 +150,7 @@ export default function TopicReview({ paperId, questions, subjectId, streamId, o
 
                 <PartsEditor
                   parts={state.parts}
-                  topics={topics}
-                  lookup={lookup}
+                  topicList={topicList}
                   onChange={(parts) => setParts(q.id, parts)}
                 />
               </div>
@@ -210,10 +195,13 @@ export default function TopicReview({ paperId, questions, subjectId, streamId, o
         >
           {cancelLabel}
         </button>
+        {anyDeleted && (
+          <p className="text-xs text-red-600 ml-auto mr-3">{DELETED_TOPICS_SAVE_ERROR}</p>
+        )}
         <button
           type="button"
           onClick={handleSave}
-          disabled={saving || anyLoading}
+          disabled={saving || anyLoading || anyDeleted}
           className="bg-blue-600 hover:bg-blue-700 text-white rounded px-6 py-2 text-sm font-medium disabled:opacity-50"
         >
           {saving ? 'Saving…' : 'Confirm & Save Topics'}

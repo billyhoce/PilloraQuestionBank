@@ -175,7 +175,16 @@ See [features/auto-import.md](./features/auto-import.md) and
     school the cover printed when it matched none ("BPGHS"), compared by matching.
   - `role` can be switched by the admin ("This is an answer booklet"), together with the proposal.
   - `metadata_source`: `cover`, `filename` or `admin`.
+  - `is_premium`: the Premium choice saved from the review sidebar (NULL: not chosen yet, which
+    the sidebar shows as ticked); not one of the identifying fields and never read from a cover.
   - `status`: `pending`, `confirmed`, `skipped`, `attached`; `paper_id` once confirmed.
+  - `topic_draft`: a pending question paper's topic draft, by question number: each entry the
+    question's parts (label, marks, topic and subtopic ids, as the parts payload has them), who
+    wrote it (`ai` / `admin`) and a fingerprint of its question rectangles (an entry whose question
+    is gone or no longer matches is dropped when box edits are saved). Cleared by a subject or
+    stream change (from the sidebar or a Retry's new cover reading), Skip, a role switch, and a
+    Retry that discards the edits. Written to the questions' parts when
+    the paper is confirmed; NULL when there is none.
   - Pairing: `matched_ingest_paper_id` (answer-only ↔ pending question paper, both rows point at
     each other), `answer_map` (answer label → question label; null means by question number;
     cleared when the link changes).

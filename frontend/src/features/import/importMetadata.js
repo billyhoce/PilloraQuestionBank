@@ -7,6 +7,14 @@ export const emptyMetadata = {
   is_premium: true,  // imported papers are premium by default
 }
 
+// Every field a paper is confirmed with is set, the school picked or typed as new.
+export function isMetadataComplete(m) {
+  return Boolean(
+    m.subject_id && m.stream_id && m.level_id && (m.school_id || m.new_school_name)
+    && m.exam_type_id && m.year && m.paper_number,
+  )
+}
+
 // Fold AI/filename-suggested metadata (ids and numbers, any may be null) into the sidebar's state.
 export function mergeSuggested(prev, s) {
   return {

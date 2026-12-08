@@ -29,8 +29,8 @@ erDiagram
 | Level | 1–6 (Primary), 1–4 (Secondary) | Belongs to one school level; name unique within it. Shown as "Secondary 1". Ordered by a sort order that drives every level list. |
 | School | — | Name unique. |
 | Exam type | WA1–3, End-of-Year, Prelim, PSLE, O-Level | Name unique. |
-| Topic | "Algebra" | Belongs to a **(subject, stream)** pair; has a topic number. Name and number each unique within the pair. |
-| Subtopic | — | Belongs to a topic; name unique within it. |
+| Topic | "Algebra" | Belongs to a **(subject, stream)** pair; has a topic number. Name (case-insensitive) and number each unique within the pair. |
+| Subtopic | — | Belongs to a topic; name unique within it (case-insensitive). |
 | Tag | — | Flat, global label attached to questions by admins. Name unique. |
 
 - A paper's stream and level must be in the **same school level**; paper saves refuse a mismatch
@@ -42,6 +42,11 @@ erDiagram
     survive) — see [manage-papers.md](./manage-papers.md).
 - Topic numbers show as a `T{n}:` prefix everywhere except the Topics editor, which has its own
   number column.
+- A question part may be labelled with a topic itself (a **bare topic label**) even when the topic
+  has subtopics.
+- Besides this page, admins can **create a single topic or subtopic from the topic picker** while
+  labelling questions — see [ai-labelling.md](./ai-labelling.md#review-and-save). A Topics editor
+  left open in another tab would delete such topics on **Save all**; its delete warning lists them.
 - Default school levels, subjects, streams, levels and exam types are seeded by the initial database
   migration.
 
