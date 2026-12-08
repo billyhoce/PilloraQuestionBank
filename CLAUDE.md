@@ -55,7 +55,8 @@ Issues: GitHub `billyhoce/PilloraQuestionBank` via `gh` ([docs/agents/](docs/age
 - Browse and Generate share filter semantics in `app/services/question_query.py`; the Generate page
   builds its own select payload in `frontend/src/pages/GeneratePage.jsx`.
 - Non-admin cover/header/footer rules are enforced server-side in `app/routes/generate.py`; hiding
-  fields in the UI is not the guard. `header_text: null` means "use the preset"; `""` means none.
+  fields in the UI is not the guard. For admins, an omitted (null) cover body / header /
+  instructions / footer means "use the preset"; `""` means none.
 - PDF layout: packing and drawing in `app/pdf/layout_engine.py` must mirror each other's flow and
   gaps exactly. Test rich-text emptiness with `is_blank` (a cleared editor stores `<p></p>`).
 - Emails go through `normalize_email` on every write and lookup, or one person gets two accounts.

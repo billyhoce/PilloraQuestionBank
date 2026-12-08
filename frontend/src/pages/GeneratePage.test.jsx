@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import GeneratePage from './GeneratePage'
@@ -19,7 +19,8 @@ vi.mock('../api/client', () => {
       topics: { list: vi.fn().mockResolvedValue([]) },
       papers: { years: vi.fn().mockResolvedValue([]) },
       questions: { list: vi.fn() },
-      generationConfig: { get: vi.fn() },
+      generationConfig: { get: vi.fn(), update: vi.fn() },
+      coverTitles: { list: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
       generate: {
         select: vi.fn(),
         paper: vi.fn(),
@@ -192,52 +193,100 @@ describe('GeneratePage cover controls (admin)', () => {
     globalThis.URL.revokeObjectURL = vi.fn()
   })
 
-  it('prefills body, instructions, header, and footer from the config', async () => {
+  it('uses every preset by default, with no override editors showing', async () => {
     render(
       <MemoryRouter>
         <GeneratePage />
       </MemoryRouter>
     )
-    expect(await screen.findByDisplayValue(CONFIG.cover_body)).toBeInTheDocument()
-    expect(screen.getByLabelText(/additional instructions/i)).toHaveValue('Config instructions')
-    expect(screen.getByLabelText(/^header/i)).toHaveValue('Config header')
-    expect(screen.getByLabelText(/footer/i)).toHaveValue('Config footer')
+    await screen.findByRole('option', { name: 'Topical Worksheets' })
+    for (const name of [/cover body: use preset/i, /additional instructions: use preset/i,
+      /header: use preset/i, /footer: use preset/i]) {
+      expect(screen.getByRole('checkbox', { name })).toBeChecked()
+    }
+    expect(screen.queryByLabelText(/cover letter \/ message/i)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/^header$/i)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/^footer$/i)).not.toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: /include cover page/i })).toBeChecked()
   })
 
-  it('sends an edited header_text instead of the config preset', async () => {
+  it('leaves preset fields out of the request so the server applies the saved presets', async () => {
     const user = await renderWithCartItem()
-    await screen.findByDisplayValue(CONFIG.cover_body)
-    const header = screen.getByLabelText(/^header/i)
-    await user.clear(header)
-    await user.type(header, 'My school')
-    await user.click(screen.getByRole('button', { name: /generate pdf/i }))
-    await waitFor(() => expect(api.generate.paper).toHaveBeenCalledTimes(1))
-    expect(api.generate.paper.mock.calls[0][0]).toMatchObject({ header_text: 'My school' })
-  })
-
-  it('sends the full payload including header_text, footer_text and include_cover', async () => {
-    const user = await renderWithCartItem()
-    await screen.findByDisplayValue(CONFIG.cover_body)
+    await screen.findByRole('option', { name: 'Topical Worksheets' })
     await user.click(screen.getByRole('button', { name: /generate pdf/i }))
     await waitFor(() => expect(api.generate.paper).toHaveBeenCalledTimes(1))
     expect(api.generate.paper).toHaveBeenCalledWith({
       question_ids: [1],
       variant: 'combined',
-      additional_instructions: 'Config instructions',
-      header_text: 'Config header',
-      footer_text: 'Config footer',
       include_cover: true,
       cover_title: 'Topical Worksheets',
       cover_subtitle1: '',
       cover_subtitle2: '',
-      cover_body: CONFIG.cover_body,
     })
   })
 
-  it('separate mode sends the instructions only on the question request', async () => {
+  it('unticking a preset opens its editor filled with the preset, and sends the override', async () => {
     const user = await renderWithCartItem()
-    await screen.findByDisplayValue(CONFIG.cover_body)
+    await screen.findByRole('option', { name: 'Topical Worksheets' })
+    await user.click(screen.getByRole('checkbox', { name: /header: use preset/i }))
+    const header = screen.getByLabelText(/^header$/i)
+    expect(header).toHaveValue('Config header')
+    await user.clear(header)
+    await user.type(header, 'My school')
+    await user.click(screen.getByRole('button', { name: /generate pdf/i }))
+    await waitFor(() => expect(api.generate.paper).toHaveBeenCalledTimes(1))
+    const [body] = api.generate.paper.mock.calls[0]
+    expect(body.header_text).toBe('My school')
+    expect(body).not.toHaveProperty('footer_text')
+  })
+
+  it('an emptied override is sent as empty, not as the preset', async () => {
+    const user = await renderWithCartItem()
+    await screen.findByRole('option', { name: 'Topical Worksheets' })
+    await user.click(screen.getByRole('checkbox', { name: /footer: use preset/i }))
+    await user.clear(screen.getByLabelText(/^footer$/i))
+    await user.click(screen.getByRole('button', { name: /generate pdf/i }))
+    await waitFor(() => expect(api.generate.paper).toHaveBeenCalledTimes(1))
+    expect(api.generate.paper.mock.calls[0][0].footer_text).toBe('')
+  })
+
+  it('re-ticking uses the preset again but keeps the edits for next time', async () => {
+    const user = await renderWithCartItem()
+    await screen.findByRole('option', { name: 'Topical Worksheets' })
+    const useCoverPreset = screen.getByRole('checkbox', { name: /cover body: use preset/i })
+    await user.click(useCoverPreset)
+    const editor = screen.getByLabelText(/cover letter \/ message/i)
+    await user.clear(editor)
+    await user.type(editor, 'My letter')
+    await user.click(useCoverPreset)
+    expect(screen.queryByLabelText(/cover letter \/ message/i)).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /generate pdf/i }))
+    await waitFor(() => expect(api.generate.paper).toHaveBeenCalledTimes(1))
+    expect(api.generate.paper.mock.calls[0][0]).not.toHaveProperty('cover_body')
+
+    await user.click(useCoverPreset)
+    expect(screen.getByLabelText(/cover letter \/ message/i)).toHaveValue('My letter')
+  })
+
+  it('unticking before the config loads shows the preset once it arrives', async () => {
+    let resolveConfig
+    api.generationConfig.get.mockReturnValue(new Promise(r => { resolveConfig = r }))
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <GeneratePage />
+      </MemoryRouter>
+    )
+    await user.click(await screen.findByRole('checkbox', { name: /header: use preset/i }))
+    resolveConfig(CONFIG)
+    await waitFor(() => expect(screen.getByLabelText(/^header$/i)).toHaveValue('Config header'))
+  })
+
+  it('separate mode sends an instructions override only on the question request', async () => {
+    const user = await renderWithCartItem()
+    await screen.findByRole('option', { name: 'Topical Worksheets' })
+    await user.click(screen.getByRole('checkbox', { name: /additional instructions: use preset/i }))
     await user.click(screen.getByRole('radio', { name: /separate question & answer/i }))
     await user.click(screen.getByRole('button', { name: /generate pdf/i }))
     await waitFor(() => expect(api.generate.paper).toHaveBeenCalledTimes(2))
@@ -250,7 +299,7 @@ describe('GeneratePage cover controls (admin)', () => {
 
   it('allows a free-text title via the Custom… option', async () => {
     const user = await renderWithCartItem()
-    await screen.findByDisplayValue(CONFIG.cover_body)
+    await screen.findByRole('option', { name: 'Topical Worksheets' })
     await user.selectOptions(screen.getByRole('combobox', { name: /title/i }), 'Custom…')
     await user.type(screen.getByPlaceholderText('Custom title'), 'My Own Title')
     await user.click(screen.getByRole('button', { name: /generate pdf/i }))
@@ -261,7 +310,7 @@ describe('GeneratePage cover controls (admin)', () => {
 
   it('can generate without a cover page', async () => {
     const user = await renderWithCartItem()
-    await screen.findByDisplayValue(CONFIG.cover_body)
+    await screen.findByRole('option', { name: 'Topical Worksheets' })
     await user.click(screen.getByRole('checkbox', { name: /include cover page/i }))
     await user.click(screen.getByRole('button', { name: /generate pdf/i }))
     await waitFor(() => expect(api.generate.paper).toHaveBeenCalledTimes(1))
@@ -429,5 +478,182 @@ describe('GeneratePage premium generate guard', () => {
     await waitFor(() =>
       expect(screen.getByText(/includes premium questions/i)).toBeInTheDocument()
     )
+  })
+})
+
+describe('GeneratePage generation settings popup', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    authState.user = { id: 9, role: 'admin' }
+    api.questions.list.mockResolvedValue({ items: [item], total: 1 })
+    api.generationConfig.get.mockResolvedValue(CONFIG)
+  })
+
+  function renderPage() {
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <GeneratePage />
+      </MemoryRouter>
+    )
+    return user
+  }
+
+  it('is offered to admins only', async () => {
+    authState.user = { id: 1, role: 'public' }
+    renderPage()
+    await screen.findByRole('option', { name: 'Topical Worksheets' })
+    expect(screen.queryByRole('button', { name: /settings/i })).not.toBeInTheDocument()
+  })
+
+  it('opens with the cover titles and the saved presets', async () => {
+    const user = renderPage()
+    await screen.findByRole('option', { name: 'Topical Worksheets' })
+    await user.click(screen.getByRole('button', { name: /settings/i }))
+    const dialog = screen.getByRole('dialog', { name: 'Generation settings' })
+    expect(within(dialog).getByText('Revision Pack')).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Subtitle 1 placeholder')).toHaveValue('eg) subtitle 1')
+    expect(within(dialog).getByLabelText('Cover body')).toHaveValue(CONFIG.cover_body)
+    expect(within(dialog).getByLabelText('Footer')).toHaveValue('Config footer')
+  })
+
+  it('saves the presets, closes, and the Generate form picks them up', async () => {
+    api.generationConfig.update.mockImplementation(async body => ({ ...CONFIG, ...body }))
+    const user = renderPage()
+    await screen.findByRole('option', { name: 'Topical Worksheets' })
+    await user.click(screen.getByRole('button', { name: /settings/i }))
+    const dialog = screen.getByRole('dialog', { name: 'Generation settings' })
+    const placeholder = within(dialog).getByLabelText('Subtitle 1 placeholder')
+    await user.clear(placeholder)
+    await user.type(placeholder, 'e.g. Sec 4 Physics')
+    await user.click(within(dialog).getByRole('button', { name: /save presets/i }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(api.generationConfig.update).toHaveBeenCalledWith(
+      expect.objectContaining({ subtitle1_placeholder: 'e.g. Sec 4 Physics', footer_text: 'Config footer' })
+    )
+    expect(screen.getByPlaceholderText('e.g. Sec 4 Physics')).toBeInTheDocument()
+  })
+
+  it('puts a newly added cover title in the Generate form', async () => {
+    const added = [...CONFIG.titles, { id: 3, name: 'Exam Drill' }]
+    api.coverTitles.create.mockResolvedValue({ id: 3, name: 'Exam Drill' })
+    api.coverTitles.list.mockResolvedValue(added)
+    const user = renderPage()
+    await screen.findByRole('option', { name: 'Topical Worksheets' })
+    await user.click(screen.getByRole('button', { name: /settings/i }))
+    await user.click(screen.getByRole('button', { name: /add cover title/i }))
+    const nameDialog = screen.getByRole('dialog', { name: /cover title/i })
+    await user.type(within(nameDialog).getByRole('textbox'), 'Exam Drill')
+    await user.click(within(nameDialog).getByRole('button', { name: /save/i }))
+
+    await waitFor(() => expect(api.coverTitles.create).toHaveBeenCalledWith('Exam Drill'))
+    await user.click(within(screen.getByRole('dialog', { name: 'Generation settings' })).getByRole('button', { name: /cancel/i }))
+    expect(await screen.findByRole('option', { name: 'Exam Drill' })).toBeInTheDocument()
+  })
+
+  it('an unedited override follows a preset save; an edited one is kept', async () => {
+    api.generationConfig.update.mockImplementation(async body => ({ ...CONFIG, ...body }))
+    api.generate.paper.mockResolvedValue(new Blob(['%PDF'], { type: 'application/pdf' }))
+    globalThis.URL.createObjectURL = vi.fn(() => 'blob:fake')
+    globalThis.URL.revokeObjectURL = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <GeneratePage />
+      </MemoryRouter>
+    )
+    await user.click(await screen.findByRole('button', { name: /\+ add/i }))
+    await screen.findByRole('option', { name: 'Topical Worksheets' })
+    await user.click(screen.getByRole('checkbox', { name: /header: use preset/i }))
+    await user.click(screen.getByRole('checkbox', { name: /footer: use preset/i }))
+    const footer = screen.getByLabelText(/^footer$/i)
+    await user.clear(footer)
+    await user.type(footer, 'My footer')
+
+    await user.click(screen.getByRole('button', { name: /settings/i }))
+    const dialog = screen.getByRole('dialog', { name: 'Generation settings' })
+    for (const [label, text] of [['Header', 'New header'], ['Footer', 'New footer']]) {
+      const editor = within(dialog).getByLabelText(label)
+      await user.clear(editor)
+      await user.type(editor, text)
+    }
+    await user.click(within(dialog).getByRole('button', { name: /save presets/i }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    expect(screen.getByLabelText(/^header$/i)).toHaveValue('New header')
+    expect(screen.getByLabelText(/^footer$/i)).toHaveValue('My footer')
+    await user.click(screen.getByRole('button', { name: /generate pdf/i }))
+    await waitFor(() => expect(api.generate.paper).toHaveBeenCalledTimes(1))
+    expect(api.generate.paper.mock.calls[0][0]).toMatchObject({ header_text: 'New header', footer_text: 'My footer' })
+  })
+
+  it('switches to a custom title when the last cover title is deleted', async () => {
+    api.coverTitles.delete.mockResolvedValue(null)
+    api.coverTitles.list.mockResolvedValue([])
+    api.generationConfig.get.mockResolvedValue({ ...CONFIG, titles: [CONFIG.titles[0]] })
+    const user = renderPage()
+    await screen.findByRole('option', { name: 'Topical Worksheets' })
+    await user.click(screen.getByRole('button', { name: /settings/i }))
+    const dialog = screen.getByRole('dialog', { name: 'Generation settings' })
+    await user.click(within(dialog).getByRole('button', { name: /delete/i }))
+    const confirmDelete = screen.getByRole('dialog', { name: /confirm delete/i })
+    await user.click(within(confirmDelete).getByRole('button', { name: /delete/i }))
+    await waitFor(() => expect(api.coverTitles.delete).toHaveBeenCalledWith(1))
+    await user.click(within(dialog).getByRole('button', { name: /cancel/i }))
+    expect(await screen.findByPlaceholderText('Custom title')).toBeInTheDocument()
+  })
+
+  it('cannot be closed while the presets are saving', async () => {
+    api.generationConfig.update.mockReturnValue(new Promise(() => {}))
+    const user = renderPage()
+    await screen.findByRole('option', { name: 'Topical Worksheets' })
+    await user.click(screen.getByRole('button', { name: /settings/i }))
+    const dialog = screen.getByRole('dialog', { name: 'Generation settings' })
+    await user.click(within(dialog).getByRole('button', { name: /save presets/i }))
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.getByRole('dialog', { name: 'Generation settings' })).toBeInTheDocument()
+  })
+
+  it('stays open and shows the error when saving fails', async () => {
+    api.generationConfig.update.mockRejectedValue({ message: 'Admin access required.' })
+    const user = renderPage()
+    await screen.findByRole('option', { name: 'Topical Worksheets' })
+    await user.click(screen.getByRole('button', { name: /settings/i }))
+    const dialog = screen.getByRole('dialog', { name: 'Generation settings' })
+    await user.click(within(dialog).getByRole('button', { name: /save presets/i }))
+    expect(await within(dialog).findByText(/admin access required/i)).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Generation settings' })).toBeInTheDocument()
+  })
+
+  it('asks before discarding unsaved preset edits', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = renderPage()
+    await screen.findByRole('option', { name: 'Topical Worksheets' })
+    await user.click(screen.getByRole('button', { name: /settings/i }))
+    const dialog = screen.getByRole('dialog', { name: 'Generation settings' })
+    await user.type(within(dialog).getByLabelText('Footer'), ' edited')
+
+    await user.keyboard('{Escape}')
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('dialog', { name: 'Generation settings' })).toBeInTheDocument()
+
+    confirm.mockReturnValue(true)
+    await user.click(within(dialog).getByRole('button', { name: /cancel/i }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(api.generationConfig.update).not.toHaveBeenCalled()
+    confirm.mockRestore()
+  })
+
+  it('closes without asking when nothing was edited', async () => {
+    const confirm = vi.spyOn(window, 'confirm')
+    const user = renderPage()
+    await screen.findByRole('option', { name: 'Topical Worksheets' })
+    await user.click(screen.getByRole('button', { name: /settings/i }))
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(confirm).not.toHaveBeenCalled()
+    confirm.mockRestore()
   })
 })

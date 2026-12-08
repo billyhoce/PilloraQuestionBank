@@ -103,3 +103,18 @@ one review queue card and reviewed on one page.
 
 **Rejected pair** — A pair the admin turned down (Unmatch, "Not this one" or "Not a pair"); automatic matching
 never offers it again, but both papers stay free to match others.
+
+## Paper generation
+
+See [features/generation-config.md](./features/generation-config.md) and
+[features/paper-generation.md](./features/paper-generation.md).
+
+**Generation preset** — An admin-saved default for a generated paper's cover body, header, additional
+instructions or footer. Every non-admin paper prints the presets; an admin's paper uses each one
+unless overridden.
+
+**Override** — An admin's replacement for one generation preset on one paper only; the saved preset
+is unchanged. Empty is a valid override (prints nothing).
+
+**Cover title** — One of the admin-kept list of titles a non-admin must choose from for their cover;
+the first is the default. Admins may also type a custom title.

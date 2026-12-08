@@ -67,15 +67,20 @@ class ResolvedGenerationOptions:
     footer_text: str
 
 
+def _or_preset(override: str | None, preset: str) -> str:
+    """An admin's per-paper override, or the preset when it was left out."""
+    return preset if override is None else override
+
+
 def _resolve_generation_options(
     payload: GeneratePaperRequest, current_user: User, db: Session
 ) -> ResolvedGenerationOptions:
     """Resolve the effective generation options for this user.
 
-    Admins control every field verbatim, including the page-header branding —
-    except that an omitted ``header_text`` (``None``) falls back to the config
-    preset, so a client that never loaded the config still gets the branding. An
-    explicit ``""`` prints no header. For non-admin users the admin-set
+    Admins control every field verbatim, except that an omitted cover body,
+    header, instructions or footer (``None``) falls back to its generation preset
+    — the Generate form's ticked "Use preset" boxes. An explicit ``""`` is an
+    override that prints nothing. For non-admin users the admin-set
     generation config wins: a cover page is always included, the
     body/header/instructions/footer come from the config, and the title must be
     one of the configured cover titles — an empty title falls back to the first
@@ -88,12 +93,12 @@ def _resolve_generation_options(
         return ResolvedGenerationOptions(
             include_cover=payload.include_cover,
             title=payload.cover_title,
-            body=payload.cover_body,
-            header_text=(
-                cfg.header_text if payload.header_text is None else payload.header_text
+            body=_or_preset(payload.cover_body, cfg.cover_body),
+            header_text=_or_preset(payload.header_text, cfg.header_text),
+            additional_instructions=_or_preset(
+                payload.additional_instructions, cfg.additional_instructions
             ),
-            additional_instructions=payload.additional_instructions,
-            footer_text=payload.footer_text,
+            footer_text=_or_preset(payload.footer_text, cfg.footer_text),
         )
 
     titles = [t.name for t in db.query(CoverTitle).order_by(CoverTitle.id).all()]

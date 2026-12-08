@@ -1115,6 +1115,48 @@ def test_generate_paper_admin_empty_header_text_prints_no_header(
     assert captured["plan"].header_text == ""
 
 
+def test_generate_paper_admin_omitted_presets_fall_back_to_config(
+    admin_client, sample_paper, db_session, reference_data
+):
+    """An admin who leaves out a preset field gets the saved preset ("Use preset"
+    ticked); an explicit "" is an override that prints nothing."""
+    admin_client.put("/api/generation-config", json={
+        "subtitle1_placeholder": "", "subtitle2_placeholder": "",
+        "cover_body": "<p>Saved letter</p>",
+        "header_text": "<p>Saved header</p>",
+        "additional_instructions": "<p>Saved instructions</p>",
+        "footer_text": "<p>Saved footer</p>",
+    })
+    ids = _question_ids(db_session, sample_paper)
+    captured = {}
+
+    def spy_render(self, plan, fetch_bytes):
+        captured["plan"] = plan
+        return b"%PDF fake"
+
+    with patch.object(LayoutEngine, "render", spy_render):
+        omitted = admin_client.post("/api/generate/paper", json={
+            "question_ids": ids, "variant": "question",
+        })
+    assert omitted.status_code == 200
+    plan = captured["plan"]
+    assert plan.cover.body == "<p>Saved letter</p>"
+    assert plan.header_text == "<p>Saved header</p>"
+    assert plan.additional_instructions == "<p>Saved instructions</p>"
+    assert plan.footer_label == "<p>Saved footer</p>"
+
+    with patch.object(LayoutEngine, "render", spy_render):
+        blank = admin_client.post("/api/generate/paper", json={
+            "question_ids": ids, "variant": "question",
+            "cover_body": "", "additional_instructions": "", "footer_text": "",
+        })
+    assert blank.status_code == 200
+    plan = captured["plan"]
+    assert plan.cover.body == ""
+    assert plan.additional_instructions == ""
+    assert plan.footer_label == ""
+
+
 def test_generate_paper_combined_omits_empty_answer_section(
     public_client, sample_paper, db_session, reference_data
 ):
