@@ -176,6 +176,10 @@ See [features/auto-import.md](./features/auto-import.md) and
   - `role` can be switched by the admin ("This is an answer booklet"), together with the proposal.
   - `metadata_source`: `cover`, `filename` or `admin`.
   - `status`: `pending`, `confirmed`, `skipped`, `attached`; `paper_id` once confirmed.
+  - `topic_draft`: a pending question paper's topic draft, by question number: each entry the
+    question's parts (label, marks, topic and subtopic ids, as the parts payload has them), who
+    wrote it (`ai` / `admin`) and a fingerprint of its question rectangles. Written to the questions'
+    parts when the paper is confirmed; NULL when there is none.
   - Pairing: `matched_ingest_paper_id` (answer-only ↔ pending question paper, both rows point at
     each other), `answer_map` (answer label → question label; null means by question number;
     cleared when the link changes).

@@ -188,6 +188,20 @@ def set_metadata(db: Session, job: IngestJob, key: str, metadata: dict, source: 
     return row
 
 
+def saved_metadata(db: Session, job: IngestJob) -> dict[str, dict]:
+    """The details the admin saved from the review sidebar, by paper key, for each pending paper
+    whose details are admin-edited: the review page pre-fills from them, so a reload keeps them."""
+    rows = db.scalars(
+        select(IngestPaper).where(
+            IngestPaper.job_id == job.id, IngestPaper.status == "pending", IngestPaper.metadata_source == "admin"
+        )
+    )
+    return {
+        r.paper_key: {**{f: getattr(r, f) for f in METADATA_FIELDS}, "new_school_name": r.new_school_name}
+        for r in rows
+    }
+
+
 def set_status(db: Session, job: IngestJob, key: str, status: str, paper_id: int | None = None) -> None:
     """Record the admin's outcome for a paper. Does not commit: call it inside the outcome's own
     transaction."""

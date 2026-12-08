@@ -539,6 +539,11 @@ class IngestPaper(Base):
     # from it, or a NULL map, goes onto the question with its number. Cleared whenever the link
     # changes (#92).
     answer_map: Mapped[dict | None] = mapped_column(_JSON, nullable=True)
+    # The topic draft (#100): a pending question paper's parts, topics and marks as its topic step
+    # has them, by question number (``{"3": {"parts": [...], "source": "ai" | "admin",
+    # "fingerprint": ...}}``); written to the questions when the paper is confirmed. See
+    # ``app/services/topic_draft.py``.
+    topic_draft: Mapped[dict | None] = mapped_column(_JSON, nullable=True)
     # Where the metadata came from: ``cover``, ``filename`` or ``admin`` (NULL: nothing known).
     metadata_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending", server_default="pending")

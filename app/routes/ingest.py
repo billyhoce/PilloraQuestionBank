@@ -30,6 +30,7 @@ from app.services.ingest_papers import (
     link_papers,
     paper_links,
     reject_proposed_paper,
+    saved_metadata,
     set_answer_map,
     set_metadata as set_paper_metadata,
     switch_role,
@@ -61,6 +62,7 @@ from app.services.ingest_review import (
 )
 from app.services.paper_admin import school_level_conflict
 from app.services.question_parts import scoped_topic_ids, set_question_parts, validate_parts
+from app.services.topic_draft import save_question_draft, topic_drafts
 from app.storage.object_store import ObjectStore
 from app.storage.s3_client import delete_object, get_presigned_url
 
@@ -639,7 +641,12 @@ def review_ingest_job(
         raise HTTPException(status_code=409, detail="This job has no proposal to review yet")
     # Papers linked to a paper of another job (by key), for the "linked to ..." note.
     # ``proposals``: automatic matches of answer-only papers to confirmed papers, by key (#83).
-    return {**review, "matches": paper_links(db, job), "proposals": match_info(db, job)}
+    # ``topic_drafts``: each pending paper's topic draft, by key (#100); ``saved_metadata``: the
+    # sidebar details the admin saved, by key, so a reload (e.g. on the topic step) keeps them.
+    return {
+        **review, "matches": paper_links(db, job), "proposals": match_info(db, job),
+        "topic_drafts": topic_drafts(db, job), "saved_metadata": saved_metadata(db, job),
+    }
 
 
 @router.put("/jobs/{job_id}/proposal")
@@ -957,6 +964,31 @@ def switch_job_paper_role(
     return {"role": row.role, **_match_state(db, job, paper_key)}
 
 
+class TopicDraftIn(BaseModel):
+    parts: list[PartIn] = []
+
+
+@router.put("/jobs/{job_id}/papers/{paper_key}/topic-draft/{number}")
+def save_topic_draft(
+    job_id: uuid.UUID,
+    paper_key: str,
+    number: int,
+    payload: TopicDraftIn,
+    current_user=Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """The topic step's autosave: replace question ``number``'s entry in the paper's topic draft
+    with these parts, marked ``admin`` (last write wins). Not a job event: it is too frequent."""
+    job = _get_own_job(db, job_id, current_user)
+    try:
+        entry = save_question_draft(db, job, paper_key, number, [p.model_dump() for p in payload.parts])
+    except ReviewActionError as e:
+        db.rollback()
+        raise HTTPException(status_code=e.status, detail=e.message)
+    db.commit()
+    return entry
+
+
 class JobSkipIn(BaseModel):
     paper_label: str
 
@@ -969,9 +1001,10 @@ def confirm_job(
     db: Session = Depends(get_db),
     store: ObjectStore = Depends(get_object_store),
 ):
-    """Confirm one proposed paper of a reviewed job: crop its rectangles from ``source.pdf``,
-    run ``confirm_import``, and answer like ``/confirm`` (plus ``job_status``) so the topic-review
-    step follows unchanged."""
+    """Confirm one proposed paper of a reviewed job from its topic step: crop its rectangles from
+    ``source.pdf``, run ``confirm_import`` with the parts from the paper's topic draft (a bad entry
+    refuses the whole confirm, 422), and answer like ``/confirm`` plus ``job_status`` and what came
+    of a linked pair's answers."""
     job = _get_own_job(db, job_id, current_user)
     conflict = school_level_conflict(db, payload.stream_id, payload.level_id)
     if conflict:
