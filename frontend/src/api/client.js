@@ -279,10 +279,13 @@ export const api = {
       request('GET', `/api/topics?subject_id=${subject_id}&stream_id=${stream_id}`).then(r => r.data),
     sync: (subject_id, stream_id, topics) =>
       request('PUT', '/api/topics/sync', { subject_id, stream_id, topics }).then(r => r.data),
+    create: ({ subject_id, stream_id, name, topic_number }) =>
+      request('POST', '/api/topics', { subject_id, stream_id, name, topic_number }),
   },
 
   subtopics: {
     list: (topic_id) => request('GET', `/api/subtopics?topic_id=${topic_id}`).then(r => r.data),
+    create: ({ topic_id, name }) => request('POST', '/api/subtopics', { topic_id, name }),
   },
 
   tags: {

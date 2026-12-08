@@ -88,6 +88,7 @@ flowchart LR
 | `features/reference/` | Reference data tabs and modals |
 | `features/users/` | User list and invite modal |
 | `hooks/useQuestionSearch.js` | Filtered, paginated question list shared by Browse and Generate |
+| `hooks/useTopicList.js` | One (subject, stream)'s topic list for the topic pickers: refresh on open, inline create |
 | `pages/`, `pages/admin/` | Route-level pages |
 | `utils/` | Topic formatting, premium checks, user display name, PDF filename |
 

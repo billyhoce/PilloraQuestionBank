@@ -1,5 +1,5 @@
 import TopicCombobox from '../features/import/TopicCombobox'
-import { emptyPart, partsTotalMarks } from '../features/import/topicUtils'
+import { emptyPart, isSelectionMissing, partsTotalMarks } from '../features/import/topicUtils'
 import { formatTopic } from '../utils/topicFormat'
 
 /**
@@ -8,9 +8,11 @@ import { formatTopic } from '../utils/topicFormat'
  * Used by both the import topic-review step and the admin question editor, which
  * previously carried near-identical copies of the topic chip + combobox block.
  * `parts` is the editor shape from topicUtils (`{label, marks, selected}`);
- * `onChange` receives the whole replacement array.
+ * `onChange` receives the whole replacement array. `topicList` is useTopicList's
+ * result: its pickers refresh it when opened and create topics through it.
  */
-export default function PartsEditor({ parts, topics, lookup, onChange }) {
+export default function PartsEditor({ parts, topicList, onChange }) {
+  const { topics, lookup, refresh, create } = topicList || {}
   const { subtopicById, topicById } = lookup || {}
   const total = partsTotalMarks(parts)
 
@@ -97,9 +99,18 @@ export default function PartsEditor({ parts, topics, lookup, onChange }) {
           {part.selected.length === 0 && (
             <p className="text-sm text-gray-400 italic mb-2">No topics selected</p>
           )}
-          {part.selected.map((sel, selIdx) => (
-            <div key={selIdx} className="flex items-start gap-2 mb-2 bg-blue-50 border border-blue-200 rounded-lg p-2">
-              <p className="text-sm text-gray-700 flex-grow">{labelFor(sel)}</p>
+          {part.selected.map((sel, selIdx) => {
+            const missing = isSelectionMissing(sel, lookup)
+            return (
+            <div
+              key={selIdx}
+              className={`flex items-start gap-2 mb-2 rounded-lg p-2 border ${
+                missing ? 'bg-red-50 border-red-300' : 'bg-blue-50 border-blue-200'
+              }`}
+            >
+              <p className={`text-sm flex-grow ${missing ? 'text-red-700' : 'text-gray-700'}`}>
+                {missing ? 'Deleted topic — remove or replace' : labelFor(sel)}
+              </p>
               <button
                 type="button"
                 onClick={() => removeTopic(idx, selIdx)}
@@ -109,12 +120,15 @@ export default function PartsEditor({ parts, topics, lookup, onChange }) {
                 &times;
               </button>
             </div>
-          ))}
+            )
+          })}
 
           <TopicCombobox
-            topics={topics || []}
+            topics={topics}
             selected={part.selected}
             onAdd={(sel) => addTopic(idx, sel)}
+            onOpen={refresh}
+            onCreate={create}
           />
         </div>
       ))}

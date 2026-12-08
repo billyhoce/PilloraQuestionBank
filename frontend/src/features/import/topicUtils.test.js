@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import {
+  buildTopicLookup,
   emptyPart,
   partsFromApi,
+  partsHaveMissingTopics,
   partsToPayload,
   partsTotalMarks,
   selectionsToAssignments,
@@ -72,5 +74,25 @@ describe('partsTotalMarks', () => {
   it('is null when no part carries marks, matching the backend SUM', () => {
     expect(partsTotalMarks([{ marks: null }, { marks: null }])).toBeNull()
     expect(partsTotalMarks([])).toBeNull()
+  })
+})
+
+describe('partsHaveMissingTopics', () => {
+  const lookup = buildTopicLookup([
+    { id: 10, name: 'Algebra', topic_number: 1, subtopics: [{ id: 100, name: 'Indices' }] },
+  ])
+  const part = (selected) => ({ label: '', marks: null, selected })
+
+  it('is false when every topic and subtopic is in the list', () => {
+    expect(partsHaveMissingTopics([part([{ topic_id: 10, subtopic_id: null }, { topic_id: 10, subtopic_id: 100 }])], lookup)).toBe(false)
+  })
+
+  it('is true when a topic or a subtopic has gone', () => {
+    expect(partsHaveMissingTopics([part([]), part([{ topic_id: 99, subtopic_id: null }])], lookup)).toBe(true)
+    expect(partsHaveMissingTopics([part([{ topic_id: 10, subtopic_id: 999 }])], lookup)).toBe(true)
+  })
+
+  it('is false while the list is loading', () => {
+    expect(partsHaveMissingTopics([part([{ topic_id: 99, subtopic_id: null }])], null)).toBe(false)
   })
 })

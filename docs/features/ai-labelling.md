@@ -7,7 +7,8 @@ Admins review and correct every suggestion before it is saved.
 **Code:** `app/ai/`, `app/routes/ingest.py`, `app/services/question_parts.py`,
 `app/services/ingest_jobs.py`, `app/worker/edges.py`, `app/pdf/image_processing.py`,
 `frontend/src/features/import/TopicReview.jsx`, `frontend/src/components/PartsEditor.jsx`,
-`frontend/src/features/import/topicUtils.js`, `frontend/src/features/papers/`
+`frontend/src/features/import/topicUtils.js`, `frontend/src/features/import/TopicCombobox.jsx`,
+`frontend/src/hooks/useTopicList.js`, `frontend/src/features/papers/`
 **Related:** [DATA_MODEL.md](../DATA_MODEL.md), [auto-import.md](./auto-import.md),
 [manual-import.md](./manual-import.md), [manage-papers.md](./manage-papers.md),
 [ingestion-pipeline.md](./ingestion-pipeline.md) (booklet segmentation, the other Claude call)
@@ -43,7 +44,8 @@ flowchart LR
 - Only the question's **question-type pages** (marks are printed on the question paper, not the
   answer key), downscaled to a 768 px long side for the call; stored images are untouched.
 - The list of valid topics/subtopics for the paper's **subject + stream**, as short numbered codes
-  (`1.1`, `2`). Topics with subtopics offer only their subtopics; topics without offer the bare topic.
+  (`1.1`, `2`). Every topic offers its bare code, then one code per subtopic; the prompt says to
+  prefer a subtopic and pick a bare topic only when it is tested broadly or no subtopic fits.
   Codes not in the list are discarded, so the model can never invent a topic.
 - Rules the prompt enforces:
   - Split exactly as printed, in order; never invent a part.
@@ -75,8 +77,20 @@ flowchart LR
   label, marks, topic/subtopic chips with a picker. Admins can **add and delete parts**; deleting the
   last part leaves one blank part. There is no question-level marks field — a live **Total** shows
   the sum (or "—" when no part has marks).
+- The **topic picker**:
+  - Offers every topic on its own (a **bare topic label**), then its subtopics. A part holding both a
+    topic and one of its subtopics is saved as the subtopic only; the bare chip is gone on reload.
+  - **Refetches the topic list each time it opens**, so topics added in another tab show up; the
+    current list stays usable while it loads.
+  - **Creates topics inline:** typed text offers **+ Create "…"**, opening a small form — a topic
+    (name, number defaulting to the next free one) or a subtopic (name, parent topic). The new entry
+    is added to that part. A duplicate name (case-insensitive) or a used number is refused with the
+    server's message. The AI is not re-run; **Re-run AI** on a question sends the new list.
+  - A chip whose topic/subtopic was deleted elsewhere turns **red** ("Deleted topic — remove or
+    replace"), and saving is blocked until it is removed.
 - Leaving the step:
-  - Manual import: **Cancel import** deletes the just-confirmed paper and its pages.
+  - Manual import: **Cancel import** deletes the just-confirmed paper and its pages; topics created
+    from the picker meanwhile are kept.
   - Auto-import review: **Skip topics** keeps the paper; topics can be set later in Manage Papers.
 
 ### Save rules

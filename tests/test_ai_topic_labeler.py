@@ -28,7 +28,7 @@ def _make_topics(topic_id, subtopic_id, topic_number=1):
     ]
 
 
-def test_build_options_topic_with_subtopics_shows_only_subtopics():
+def test_build_options_topic_with_subtopics_offers_bare_topic_and_each_subtopic():
     topics = [
         {
             "id": 1,
@@ -41,15 +41,19 @@ def test_build_options_topic_with_subtopics_shows_only_subtopics():
         }
     ]
     options_str, code_map = _build_options(topics)
-    assert "Algebra" in options_str
-    assert "Linear equations" in options_str
-    assert "Quadratic equations" in options_str
-    # With subtopics, no bare "1" entry — only "1.1" and "1.2"
-    assert "1" not in code_map
-    assert "1.1" in code_map
-    assert "1.2" in code_map
-    assert code_map["1.1"] == (1, 11)
-    assert code_map["1.2"] == (1, 12)
+    assert options_str.splitlines() == [
+        "1      Algebra",
+        "1.1    Algebra - Linear equations",
+        "1.2    Algebra - Quadratic equations",
+    ]
+    assert code_map == {"1": (1, None), "1.1": (1, 11), "1.2": (1, 12)}
+
+
+def test_system_prompt_prefers_subtopics_over_the_bare_topic():
+    options_str, _ = _build_options(_make_topics(1, 11))
+    prompt = build_system_prompt(subject="Math", stream="G3", options_str=options_str)
+    assert "only the subtopic lines are selectable" not in prompt
+    assert "Prefer a subtopic code" in prompt
 
 
 def test_build_options_topic_without_subtopics_shows_bare_line():

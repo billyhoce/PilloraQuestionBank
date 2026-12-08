@@ -10,6 +10,22 @@ export function buildTopicLookup(topics) {
   return { subtopicById, topicById }
 }
 
+/** True when a selection's topic or subtopic is not in the loaded list (deleted
+ *  elsewhere). False while the list is still loading (`lookup` null). */
+export function isSelectionMissing(sel, lookup) {
+  if (!lookup) return false
+  return sel.subtopic_id != null
+    ? !lookup.subtopicById.has(sel.subtopic_id)
+    : !lookup.topicById.has(sel.topic_id)
+}
+
+export const DELETED_TOPICS_SAVE_ERROR = 'Remove or replace deleted topics before saving'
+
+/** True when any part carries a deleted topic or subtopic; saving would be refused. */
+export function partsHaveMissingTopics(parts, lookup) {
+  return (parts || []).some((p) => (p.selected || []).some((sel) => isSelectionMissing(sel, lookup)))
+}
+
 export function selectionsToAssignments(selections) {
   const byTopicId = new Map()
   for (const sel of selections) {

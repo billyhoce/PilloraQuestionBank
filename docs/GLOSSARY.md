@@ -104,6 +104,18 @@ one review queue card and reviewed on one page.
 **Rejected pair** — A pair the admin turned down (Unmatch, "Not this one" or "Not a pair"); automatic matching
 never offers it again, but both papers stay free to match others.
 
+## Topics
+
+See [features/reference-data.md](./features/reference-data.md) and
+[features/ai-labelling.md](./features/ai-labelling.md).
+
+**Topic review** — The import step where an admin checks and corrects the AI's parts, topics and
+marks for every question of a just-confirmed paper.
+
+**Bare topic label** — A part labelled with a topic itself rather than any of its subtopics. Allowed
+whether or not the topic has subtopics; within one part, a label on any of the topic's subtopics
+absorbs the bare one.
+
 ## Paper generation
 
 See [features/generation-config.md](./features/generation-config.md) and

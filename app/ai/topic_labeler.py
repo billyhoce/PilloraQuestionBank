@@ -71,23 +71,20 @@ def _build_options(topics: list[dict]) -> tuple[str, dict[str, tuple[int, int | 
     """
     Returns (formatted_list_str, code_map).
     code_map maps codes like "1.1" or "2" to (topic_id, subtopic_id | None).
-    Topics with subtopics: only subtopic lines are shown.
-    Topics without subtopics: shown as a bare line.
+    Every topic gets a bare line — a bare topic label is valid even when the
+    topic has subtopics — followed by one line per subtopic.
     """
     lines: list[str] = []
     code_map: dict[str, tuple[int, int | None]] = {}
 
     for t in topics:
         major = str(t["topic_number"])
-        subtopics = t.get("subtopics", [])
-        if subtopics:
-            for i, s in enumerate(subtopics, 1):
-                code = f"{major}.{i}"
-                lines.append(f"{code:<6} {t['name']} - {s['name']}")
-                code_map[code] = (t["id"], s["id"])
-        else:
-            lines.append(f"{major:<6} {t['name']}")
-            code_map[major] = (t["id"], None)
+        lines.append(f"{major:<6} {t['name']}")
+        code_map[major] = (t["id"], None)
+        for i, s in enumerate(t.get("subtopics", []), 1):
+            code = f"{major}.{i}"
+            lines.append(f"{code:<6} {t['name']} - {s['name']}")
+            code_map[code] = (t["id"], s["id"])
 
     return "\n".join(lines), code_map
 
@@ -104,8 +101,8 @@ def build_system_prompt(subject: str, stream: str, options_str: str) -> str:
         f"- Never invent a part that is not printed on the paper.\n\n"
         f"For each part:\n"
         f"- Pick one or more codes that best describe what that part is testing.\n"
-        f"- For topics that have subtopics, only the subtopic lines are selectable — pick the specific subtopics that apply.\n"
-        f"- For topics without subtopics, pick the bare topic code if it applies.\n"
+        f"- Prefer a subtopic code (e.g. 3.2) whenever one fits. Pick a bare topic code (e.g. 3) only when "
+        f"the part tests that topic broadly or none of its subtopics fits.\n"
         f"- Only return codes that appear in the list above.\n"
         f"- Report the marks printed for that part. Do NOT sum marks across parts. "
         f"If a single total is printed for the whole question and cannot be split between "
