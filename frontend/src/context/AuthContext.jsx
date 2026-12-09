@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { api, setUnauthorizedHandler } from '../api/client'
+import { clearStoredSelection } from '../hooks/useSelection'
 
 const AuthContext = createContext(null)
 
@@ -27,6 +28,9 @@ export function AuthProvider({ children }) {
 
   async function logout() {
     await api.auth.logout()
+    // Logging out ends the Selection; an expired session (401) keeps it for
+    // the same user signing back in.
+    clearStoredSelection()
     setUser(null)
   }
 

@@ -52,8 +52,8 @@ Issues: GitHub `billyhoce/PilloraQuestionBank` via `gh` ([docs/agents/](docs/age
 - Premium is one rule written twice: `premium_gate` (Python) and `restrict_premium_pool` (SQL) in
   `app/services/premium.py` — change both. A paper's premium school level comes from its **level**,
   never its stream.
-- Browse and Generate share filter semantics in `app/services/question_query.py`; the Generate page
-  builds its own select payload in `frontend/src/pages/GeneratePage.jsx`.
+- Browse and Autocreate share filter semantics in `app/services/question_query.py`; the generate
+  panel builds its own select payload in `frontend/src/components/generate/GeneratePanel.jsx`.
 - Non-admin cover/header/footer rules are enforced server-side in `app/routes/generate.py`; hiding
   fields in the UI is not the guard. For admins, an omitted (null) cover body / header /
   instructions / footer means "use the preset"; `""` means none.

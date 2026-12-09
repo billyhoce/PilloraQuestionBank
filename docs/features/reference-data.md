@@ -37,7 +37,7 @@ erDiagram
   because the paywall reads the level's school level.
 - Topics are per (subject, stream): G2 Math and G3 Math each define their own list, and "Algebra"
   can exist in both. Consequences:
-  - Browse/Generate only offer topics once both subject and stream are chosen.
+  - The Question Bank filters only offer topics once both subject and stream are chosen.
   - Changing a paper's subject or stream clears its questions' topic labels (marks and parts
     survive) — see [manage-papers.md](./manage-papers.md).
 - Topic numbers show as a `T{n}:` prefix everywhere except the Topics editor, which has its own

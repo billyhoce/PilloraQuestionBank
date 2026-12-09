@@ -34,7 +34,7 @@ flowchart LR
 | [features/ai-labelling.md](./features/ai-labelling.md) | Claude part split, topics, marks, paper metadata extraction |
 | [features/browse.md](./features/browse.md) | Filtering and search of questions |
 | [features/paper-generation.md](./features/paper-generation.md) | Selecting questions and generating PDFs; role rules |
-| [features/generation-config.md](./features/generation-config.md) | Admin presets and cover titles (Generate page settings popup) that constrain non-admin generation |
+| [features/generation-config.md](./features/generation-config.md) | Admin presets and cover titles (generate panel settings popup) that constrain non-admin generation |
 | [features/pdf-rendering.md](./features/pdf-rendering.md) | PDF layout rules, page chrome, cover page, rich text |
 | [features/site-config.md](./features/site-config.md) | About page editing, image-copy deterrent |
 

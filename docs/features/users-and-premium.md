@@ -32,7 +32,7 @@ canonical **who can do what** table. Sign-in itself is in [auth.md](./auth.md).
 | Browse, filter, search questions (metadata) | All | All | All | All |
 | See question/answer images of free papers | ✓ | ✓ | ✓ | ✓ |
 | See images of premium papers | — | — | Papers in X only | All |
-| Generate papers (`/generate`) | — (sign in) | Free papers | Free + premium in X | All papers |
+| Generate papers (Question Bank panel) | — (sign in) | Free papers | Free + premium in X | All papers |
 | Cover / header / footer when generating | — | Cover always on; title from admin list; body, header, instructions, footer are admin presets | Same as Normal | Full control |
 | Read `/about` | ✓ | ✓ | ✓ | ✓ + edit in place |
 | View plans (`/subscribe`) | — (sign in) | ✓ | ✓ (owned plans marked) | ✓ (all marked owned) |
@@ -63,7 +63,7 @@ The paywall **withholds image URLs**; there is no image proxy, so a URL never se
     never enter the pool.
   - Rendering a paper is refused if any chosen question is on a paper the user can't open (the
     server-side guard behind the UI).
-  - In the Generate UI, locked questions can't be added to the cart; **Select All** skips them and
+  - In the generate panel, locked questions can't be added to the Selection; **Select All** skips them and
     says how many premium questions were skipped. A pre-flight check (and any refusal from the
     server) shows a warning next to the Generate button naming the school levels the selection
     needs.

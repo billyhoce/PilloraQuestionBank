@@ -1,8 +1,8 @@
 # Generation Config
 
 Admin-set generation presets and the cover-title list that govern every non-admin paper and are the
-admin's defaults. Edited in the **Generation settings** popup (**⚙ Settings** in the Generate page's
-Selection card, admins only).
+admin's defaults. Edited in the **Generation settings** popup (**⚙ Settings** in the Selection card of the
+Question Bank's generate panel, admins only).
 
 **Code:** `app/routes/generation_config.py`, `app/services/generation_config.py`,
 `frontend/src/components/generate/GenerationSettingsModal.jsx`, `frontend/src/components/generate/RichTextEditor.jsx`
