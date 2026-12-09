@@ -97,7 +97,9 @@ _QUESTION_GAP_PX = 59                  # 0.5 cm at 300 DPI (0.5/2.54*300 ≈ 59)
 _LABEL_GAP_PX = 70
 _LABEL_FONT = "Helvetica-Bold"
 _LABEL_FONT_PX = 46  # ~14pt at 300 DPI
-_LABEL_TOP_PAD_PX = 34  # nudge the number slightly below the question's top edge
+# Baseline drop that puts the number's visible top (Helvetica-Bold cap/digit
+# height, 718/1000 em) level with the top edge of the question's first image.
+_LABEL_CAP_PX = _LABEL_FONT_PX * 0.718
 
 # Additional instructions: the exam instructions band on the first content page.
 _INSTRUCTIONS_FONT = "Helvetica"
@@ -464,13 +466,13 @@ class LayoutEngine:
 
                 if first_page:
                     # Number in the left margin, right-aligned just left of the
-                    # image's left edge. Drawn after the image so it's never
+                    # image's left edge, its top level with the image's top. Drawn after the image so it's never
                     # covered. Same placement for both variants (both flush at
                     # the 360px margin).
                     c.setFont(_LABEL_FONT, _LABEL_FONT_PX * scale)
                     c.drawRightString(
                         (_LEFT_MARGIN_PX - _LABEL_GAP_PX) * scale,
-                        y_pt(top + _LABEL_TOP_PAD_PX + _LABEL_FONT_PX),
+                        y_pt(top + _LABEL_CAP_PX),
                         block.label,
                     )
                     first_page = False
