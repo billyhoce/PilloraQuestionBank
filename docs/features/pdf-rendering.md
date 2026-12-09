@@ -40,7 +40,8 @@ flowchart LR
 - **Content band:** between the header rule (~21 mm from the top) and footer rule (~21 mm from the
   bottom), inset ~5 mm from each. All question/answer images live in this band.
 - **Left gutter:** ~30 mm (360 px). The question number is drawn in it, bold, right-aligned just left
-  of the image and slightly below its top edge.
+  of the image, the top of the number level with the top edge of the question's first image (so
+  with ingestion's tightly trimmed crops it sits beside the first line of text).
 
 | | Question paper | Answer key |
 |---|---|---|
