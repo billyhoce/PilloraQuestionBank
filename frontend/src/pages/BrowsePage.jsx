@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import { useAuth } from '../context/AuthContext'
@@ -69,6 +69,17 @@ export default function BrowsePage() {
 
   const showPanel = canGenerate && panelOpen
 
+  // Escape closes the panel, as it would any drawer — unless a dialog (the
+  // settings popup, a question's detail) is on top; Escape is that dialog's.
+  useEffect(() => {
+    if (!showPanel) return
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !document.querySelector('[role="dialog"]')) setPanelOpen(false)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [showPanel])
+
   function togglePanel() {
     setPanelMounted(true)
     setPanelOpen(open => !open)
@@ -134,7 +145,7 @@ export default function BrowsePage() {
       <ErrorBanner message={error} />
 
       <div className={showPanel ? 'lg:grid lg:grid-cols-[1fr_360px] lg:gap-6' : ''}>
-        <section className="space-y-4 min-w-0">
+        <section className="space-y-6 min-w-0">
           <div className="flex items-center justify-between gap-3">
             <div className="text-sm text-gray-600">
               {loading
@@ -213,7 +224,15 @@ export default function BrowsePage() {
           ) : null}
         </section>
 
-        {/* Wide screens: a column beside the grid. Narrow screens: a drawer over it. */}
+        {/* Wide screens: a column beside the grid. Narrow screens: a drawer over it,
+            with a backdrop that closes it. */}
+        {showPanel ? (
+          <div
+            aria-hidden="true"
+            onClick={() => setPanelOpen(false)}
+            className="fixed inset-0 z-30 bg-black/30 lg:hidden"
+          />
+        ) : null}
         {canGenerate && panelMounted ? (
           <aside
             id="generate-panel"

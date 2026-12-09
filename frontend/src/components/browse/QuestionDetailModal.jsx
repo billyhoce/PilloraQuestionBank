@@ -90,6 +90,9 @@ export default function QuestionDetailModal({ item, onClose, onTagsChanged }) {
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Question detail"
         className="bg-white rounded-lg shadow-xl w-full max-w-3xl my-8"
         onClick={e => e.stopPropagation()}
       >

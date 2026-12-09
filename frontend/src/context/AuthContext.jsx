@@ -27,10 +27,13 @@ export function AuthProvider({ children }) {
   }
 
   async function logout() {
-    await api.auth.logout()
-    // Logging out ends the Selection; an expired session (401) keeps it for
-    // the same user signing back in.
-    clearStoredSelection()
+    // Logging out ends the Selection, even if the request fails; an expired
+    // session (401) keeps it for the same user signing back in.
+    try {
+      await api.auth.logout()
+    } finally {
+      clearStoredSelection()
+    }
     setUser(null)
   }
 

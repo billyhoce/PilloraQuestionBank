@@ -8,7 +8,7 @@ import Spinner from '../Spinner'
 import { buildPdfFilename } from '../../utils/pdfFilename'
 import { isLocked, requiredSchoolLevel } from '../../utils/premium'
 
-// Shown when a premium/locked question somehow reaches the cart — /generate/paper
+// Shown when a premium/locked question somehow reaches the Selection — /generate/paper
 // returns 403 for premium content, so we block before the request and on 403.
 const PREMIUM_WARNING = 'Cannot generate: your selection includes premium questions. Remove them or subscribe to unlock.'
 
@@ -166,12 +166,12 @@ export default function GeneratePanel({ filters, selection, notice, setNotice, o
     if (cfg.titles.length === 0) setTitleMode('custom')
   }
 
-  const cart = selection.items
-  const cartTotalMarks = useMemo(
-    () => cart.reduce((sum, it) => sum + (it.marks || 0), 0),
-    [cart],
+  const selected = selection.items
+  const selectionTotalMarks = useMemo(
+    () => selected.reduce((sum, it) => sum + (it.marks || 0), 0),
+    [selected],
   )
-  const hasUnmarked = cart.some(it => it.marks == null)
+  const hasUnmarked = selected.some(it => it.marks == null)
 
   async function handleAutocreate() {
     setNotice(null)
@@ -190,14 +190,14 @@ export default function GeneratePanel({ filters, selection, notice, setNotice, o
     let requestTarget = target
     let excludeIds = []
     if (autoMode === 'add') {
-      requestTarget = byMarks ? target - cartTotalMarks : target - cart.length
-      excludeIds = cart.map(it => it.id)
+      requestTarget = byMarks ? target - selectionTotalMarks : target - selected.length
+      excludeIds = selected.map(it => it.id)
       if (requestTarget <= 0) {
         setNotice({
           type: 'warning',
           text: byMarks
-            ? `Your selection already totals ${cartTotalMarks} marks, at or above the target.`
-            : `Your selection already has ${cart.length} questions, at or above the target.`,
+            ? `Your selection already totals ${selectionTotalMarks} marks, at or above the target.`
+            : `Your selection already has ${selected.length} questions, at or above the target.`,
         })
         return
       }
@@ -223,7 +223,7 @@ export default function GeneratePanel({ filters, selection, notice, setNotice, o
       } else if (newItems.length === 0) {
         setNotice({ type: 'warning', text: 'No questions were selected.' })
       } else if (byMarks) {
-        const finalTotal = autoMode === 'replace' ? res.total_marks : cartTotalMarks + res.total_marks
+        const finalTotal = autoMode === 'replace' ? res.total_marks : selectionTotalMarks + res.total_marks
         setNotice({ type: 'success', text: `Selected ${newItems.length} questions (${finalTotal} marks).` })
       } else {
         setNotice({ type: 'success', text: `Selected ${newItems.length} questions.` })
@@ -245,14 +245,14 @@ export default function GeneratePanel({ filters, selection, notice, setNotice, o
   useEffect(() => stopProgress, [])
 
   async function handleGenerate() {
-    if (cart.length === 0 || generating) return
+    if (selected.length === 0 || generating) return
     setNotice(null)
     setGenError(null)
     // Pre-flight: /generate/paper 403s on premium content, so block before the
-    // request if a locked item slipped into the cart.
-    const lockedInCart = cart.filter(isLocked)
-    if (lockedInCart.length > 0) {
-      setGenError(premiumWarningFor(lockedInCart))
+    // request if a locked item slipped into the Selection.
+    const lockedInSelection = selected.filter(isLocked)
+    if (lockedInSelection.length > 0) {
+      setGenError(premiumWarningFor(lockedInSelection))
       return
     }
     setGenerating(true)
@@ -264,7 +264,7 @@ export default function GeneratePanel({ filters, selection, notice, setNotice, o
       setGenProgress(p => (p < 90 ? p + Math.max(1, (90 - p) * 0.08) : p))
     }, 200)
 
-    const ids = cart.map(it => it.id)
+    const ids = selected.map(it => it.id)
     // Cover fields shared by every variant (the answer PDF's cover reads "Answers").
     // A title still null (config never loaded) is omitted so the server falls
     // back to the first configured title. Non-admins send only title/subtitles;
@@ -441,11 +441,11 @@ export default function GeneratePanel({ filters, selection, notice, setNotice, o
         ) : null}
       </div>
 
-      {/* Selection cart */}
+      {/* Selection */}
       <div className="border border-gray-200 rounded-lg p-4 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-gray-900">
-            Selection ({cart.length})
+            Selection ({selected.length})
           </h2>
           <div className="flex items-center gap-3">
             {isAdmin && genConfig ? (
@@ -458,7 +458,7 @@ export default function GeneratePanel({ filters, selection, notice, setNotice, o
                 <span aria-hidden="true">⚙</span> Settings
               </button>
             ) : null}
-            {cart.length > 0 ? (
+            {selected.length > 0 ? (
               <button
                 type="button"
                 onClick={selection.clear}
@@ -471,19 +471,19 @@ export default function GeneratePanel({ filters, selection, notice, setNotice, o
         </div>
 
         <div className="text-sm text-gray-700">
-          Total: <span className="font-semibold">{cartTotalMarks} marks</span>
+          Total: <span className="font-semibold">{selectionTotalMarks} marks</span>
           {hasUnmarked ? (
             <span className="block text-xs text-amber-700 mt-0.5">Some questions have no marks set.</span>
           ) : null}
         </div>
 
-        {cart.length === 0 ? (
+        {selected.length === 0 ? (
           <p className="text-xs text-gray-400">
             Add questions from the list, or use Autocreate above.
           </p>
         ) : (
           <ul className="space-y-2">
-            {cart.map(it => (
+            {selected.map(it => (
               <li key={it.id} className="flex items-start justify-between gap-2 text-xs border-b border-gray-100 pb-2">
                 <div className="min-w-0">
                   <div className="font-medium text-gray-800 truncate">
@@ -663,7 +663,7 @@ export default function GeneratePanel({ filters, selection, notice, setNotice, o
         <button
           type="button"
           onClick={handleGenerate}
-          disabled={cart.length === 0 || generating}
+          disabled={selected.length === 0 || generating}
           className="w-full px-4 py-2 bg-blue-600 text-white rounded text-sm hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2"
         >
           {generating ? <Spinner size="sm" /> : null}

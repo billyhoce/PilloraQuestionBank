@@ -18,8 +18,8 @@ cover options.
   paper** button on its results row, reading **Generate a paper (N)** once N questions are selected.
 - The button opens a side panel holding Autocreate, the Selection, cover options and **Generate PDF**.
   It is closed on every visit; closing it keeps whatever was typed in it until the page is left.
-- Wide screens show the panel as a column beside the results (fewer cards per row); narrow screens
-  show it as a drawer over them.
+- Wide screens show the panel as a column beside the results; narrow screens show it as a drawer
+  over them. Escape (with no dialog on top) or the ✕ closes it.
 - **+ Add / ✓ Added** shows on cards whether or not the panel is open; **Select All** appears beside
   the button only while it is open.
 - Signed-out visitors see none of this — the plain Question Bank.
