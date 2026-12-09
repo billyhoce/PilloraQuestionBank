@@ -30,21 +30,31 @@ beforeEach(() => {
 afterEach(() => vi.clearAllMocks())
 
 describe('NavBar links by role', () => {
+  it('has no separate Generate Paper tab for anyone: generating lives on the Question Bank', () => {
+    for (const user of [
+      { email: 'admin@example.com', role: 'admin' },
+      { email: 'user@example.com', role: 'public' },
+      null,
+    ]) {
+      const { unmount } = renderNavBar(user)
+      expect(screen.queryByRole('link', { name: /generate/i })).not.toBeInTheDocument()
+      unmount()
+    }
+  })
+
   it('shows the full menu to admins at all times', () => {
     renderNavBar({ email: 'admin@example.com', role: 'admin' })
     expect(screen.getByRole('link', { name: 'Question Bank' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Generate Paper' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Reference' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Import' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Papers' })).toBeInTheDocument()
-    // Generation settings live in a popup on the Generate page, not the menu.
+    // Generation settings live in a popup in the Question Bank's generate panel, not the menu.
     expect(screen.queryByRole('link', { name: 'Generation Config' })).not.toBeInTheDocument()
   })
 
-  it('shows only Question Bank and Generate Paper to public users', () => {
+  it('shows only Question Bank to public users', () => {
     renderNavBar({ email: 'user@example.com', role: 'public' })
     expect(screen.getByRole('link', { name: 'Question Bank' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Generate Paper' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Reference' })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Import' })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Papers' })).not.toBeInTheDocument()

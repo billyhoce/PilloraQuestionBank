@@ -17,7 +17,7 @@ A generated PDF holds one or two **sections**: the **question paper** and/or the
 
 ```mermaid
 flowchart LR
-  S[Selected questions, cart order] --> N[Number 1..N]
+  S[Selected questions, Selection order] --> N[Number 1..N]
   N --> Q[Question section]
   N --> A[Answer section]
   Q --> O{Download mode}

@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import GeneratePage from './GeneratePage'
+import BrowsePage from './BrowsePage'
 import { api } from '../api/client'
 
 vi.mock('../api/client', () => {
@@ -18,7 +18,7 @@ vi.mock('../api/client', () => {
       tags: { list: vi.fn().mockResolvedValue([]) },
       topics: { list: vi.fn().mockResolvedValue([]) },
       papers: { years: vi.fn().mockResolvedValue([]) },
-      questions: { list: vi.fn() },
+      questions: { list: vi.fn(), get: vi.fn() },
       generationConfig: { get: vi.fn(), update: vi.fn() },
       coverTitles: { list: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
       generate: {
@@ -70,19 +70,30 @@ const item = {
   topics: [],
 }
 
-async function renderWithCartItem() {
+// The Generate a paper panel lives on the Question Bank page, closed by
+// default; render the page as a signed-in user and open it.
+async function renderPage({ open = true } = {}) {
   const user = userEvent.setup()
   render(
     <MemoryRouter>
-      <GeneratePage />
+      <BrowsePage />
     </MemoryRouter>
   )
-  // Add the sole listed question to the selection cart.
+  if (open) await user.click(await screen.findByRole('button', { name: /generate a paper/i }))
+  return user
+}
+
+beforeEach(() => sessionStorage.clear())
+
+async function renderWithSelectedItem() {
+  const user = userEvent.setup()
+  await renderPage()
+  // Add the sole listed question to the Selection.
   await user.click(await screen.findByRole('button', { name: /\+ add/i }))
   return user
 }
 
-describe('GeneratePage PDF output mode (non-admin)', () => {
+describe('Generate panel: PDF output mode (non-admin)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     authState.user = { id: 1, role: 'public' }
@@ -94,7 +105,7 @@ describe('GeneratePage PDF output mode (non-admin)', () => {
   })
 
   it('makes a single combined request with only the user-editable fields', async () => {
-    const user = await renderWithCartItem()
+    const user = await renderWithSelectedItem()
     // Wait for the config to land so the payload is deterministic.
     await screen.findByRole('option', { name: 'Topical Worksheets' })
     await user.click(screen.getByRole('button', { name: /generate pdf/i }))
@@ -111,7 +122,7 @@ describe('GeneratePage PDF output mode (non-admin)', () => {
   })
 
   it('makes separate question and answer requests when selected', async () => {
-    const user = await renderWithCartItem()
+    const user = await renderWithSelectedItem()
     await user.click(screen.getByRole('radio', { name: /separate question & answer/i }))
     await user.click(screen.getByRole('button', { name: /generate pdf/i }))
     await waitFor(() => expect(api.generate.paper).toHaveBeenCalledTimes(2))
@@ -121,7 +132,7 @@ describe('GeneratePage PDF output mode (non-admin)', () => {
 
   it('omits the cover title when the config fetch fails', async () => {
     api.generationConfig.get.mockRejectedValue(new Error('network'))
-    const user = await renderWithCartItem()
+    const user = await renderWithSelectedItem()
     await user.click(screen.getByRole('button', { name: /generate pdf/i }))
     await waitFor(() => expect(api.generate.paper).toHaveBeenCalledTimes(1))
     const [body] = api.generate.paper.mock.calls[0]
@@ -132,7 +143,7 @@ describe('GeneratePage PDF output mode (non-admin)', () => {
   })
 })
 
-describe('GeneratePage cover controls (non-admin)', () => {
+describe('Generate panel: cover controls (non-admin)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     authState.user = { id: 1, role: 'public' }
@@ -141,11 +152,7 @@ describe('GeneratePage cover controls (non-admin)', () => {
   })
 
   it('offers a title dropdown of configured titles, defaulting to the first', async () => {
-    render(
-      <MemoryRouter>
-        <GeneratePage />
-      </MemoryRouter>
-    )
+    await renderPage()
     const select = await screen.findByRole('combobox', { name: /title/i })
     await screen.findByRole('option', { name: 'Topical Worksheets' })
     expect(select).toHaveValue('Topical Worksheets')
@@ -154,11 +161,7 @@ describe('GeneratePage cover controls (non-admin)', () => {
   })
 
   it('shows the configured subtitle placeholders and hides admin-only controls', async () => {
-    render(
-      <MemoryRouter>
-        <GeneratePage />
-      </MemoryRouter>
-    )
+    await renderPage()
     expect(await screen.findByPlaceholderText('eg) subtitle 1')).toBeInTheDocument()
     expect(screen.getByPlaceholderText('eg) subtitle 2')).toBeInTheDocument()
     // Cover is always included: no toggle, and no body/header/footer editors.
@@ -171,18 +174,14 @@ describe('GeneratePage cover controls (non-admin)', () => {
 
   it('disables the title dropdown when no titles are configured', async () => {
     api.generationConfig.get.mockResolvedValue({ ...CONFIG, titles: [] })
-    render(
-      <MemoryRouter>
-        <GeneratePage />
-      </MemoryRouter>
-    )
+    await renderPage()
     await waitFor(() => expect(api.generationConfig.get).toHaveBeenCalled())
     const select = await screen.findByRole('combobox', { name: /title/i })
     await waitFor(() => expect(select).toBeDisabled())
   })
 })
 
-describe('GeneratePage cover controls (admin)', () => {
+describe('Generate panel: cover controls (admin)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     authState.user = { id: 9, role: 'admin' }
@@ -194,11 +193,7 @@ describe('GeneratePage cover controls (admin)', () => {
   })
 
   it('uses every preset by default, with no override editors showing', async () => {
-    render(
-      <MemoryRouter>
-        <GeneratePage />
-      </MemoryRouter>
-    )
+    await renderPage()
     await screen.findByRole('option', { name: 'Topical Worksheets' })
     for (const name of [/cover body: use preset/i, /additional instructions: use preset/i,
       /header: use preset/i, /footer: use preset/i]) {
@@ -211,7 +206,7 @@ describe('GeneratePage cover controls (admin)', () => {
   })
 
   it('leaves preset fields out of the request so the server applies the saved presets', async () => {
-    const user = await renderWithCartItem()
+    const user = await renderWithSelectedItem()
     await screen.findByRole('option', { name: 'Topical Worksheets' })
     await user.click(screen.getByRole('button', { name: /generate pdf/i }))
     await waitFor(() => expect(api.generate.paper).toHaveBeenCalledTimes(1))
@@ -226,7 +221,7 @@ describe('GeneratePage cover controls (admin)', () => {
   })
 
   it('unticking a preset opens its editor filled with the preset, and sends the override', async () => {
-    const user = await renderWithCartItem()
+    const user = await renderWithSelectedItem()
     await screen.findByRole('option', { name: 'Topical Worksheets' })
     await user.click(screen.getByRole('checkbox', { name: /header: use preset/i }))
     const header = screen.getByLabelText(/^header$/i)
@@ -241,7 +236,7 @@ describe('GeneratePage cover controls (admin)', () => {
   })
 
   it('an emptied override is sent as empty, not as the preset', async () => {
-    const user = await renderWithCartItem()
+    const user = await renderWithSelectedItem()
     await screen.findByRole('option', { name: 'Topical Worksheets' })
     await user.click(screen.getByRole('checkbox', { name: /footer: use preset/i }))
     await user.clear(screen.getByLabelText(/^footer$/i))
@@ -251,7 +246,7 @@ describe('GeneratePage cover controls (admin)', () => {
   })
 
   it('re-ticking uses the preset again but keeps the edits for next time', async () => {
-    const user = await renderWithCartItem()
+    const user = await renderWithSelectedItem()
     await screen.findByRole('option', { name: 'Topical Worksheets' })
     const useCoverPreset = screen.getByRole('checkbox', { name: /cover body: use preset/i })
     await user.click(useCoverPreset)
@@ -273,18 +268,14 @@ describe('GeneratePage cover controls (admin)', () => {
     let resolveConfig
     api.generationConfig.get.mockReturnValue(new Promise(r => { resolveConfig = r }))
     const user = userEvent.setup()
-    render(
-      <MemoryRouter>
-        <GeneratePage />
-      </MemoryRouter>
-    )
+    await renderPage()
     await user.click(await screen.findByRole('checkbox', { name: /header: use preset/i }))
     resolveConfig(CONFIG)
     await waitFor(() => expect(screen.getByLabelText(/^header$/i)).toHaveValue('Config header'))
   })
 
   it('separate mode sends an instructions override only on the question request', async () => {
-    const user = await renderWithCartItem()
+    const user = await renderWithSelectedItem()
     await screen.findByRole('option', { name: 'Topical Worksheets' })
     await user.click(screen.getByRole('checkbox', { name: /additional instructions: use preset/i }))
     await user.click(screen.getByRole('radio', { name: /separate question & answer/i }))
@@ -298,7 +289,7 @@ describe('GeneratePage cover controls (admin)', () => {
   })
 
   it('allows a free-text title via the Custom… option', async () => {
-    const user = await renderWithCartItem()
+    const user = await renderWithSelectedItem()
     await screen.findByRole('option', { name: 'Topical Worksheets' })
     await user.selectOptions(screen.getByRole('combobox', { name: /title/i }), 'Custom…')
     await user.type(screen.getByPlaceholderText('Custom title'), 'My Own Title')
@@ -309,7 +300,7 @@ describe('GeneratePage cover controls (admin)', () => {
   })
 
   it('can generate without a cover page', async () => {
-    const user = await renderWithCartItem()
+    const user = await renderWithSelectedItem()
     await screen.findByRole('option', { name: 'Topical Worksheets' })
     await user.click(screen.getByRole('checkbox', { name: /include cover page/i }))
     await user.click(screen.getByRole('button', { name: /generate pdf/i }))
@@ -319,7 +310,7 @@ describe('GeneratePage cover controls (admin)', () => {
   })
 })
 
-describe('GeneratePage autocreate target & algorithm', () => {
+describe('Generate panel: autocreate target & algorithm', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     authState.user = { id: 1, role: 'public' }
@@ -330,11 +321,7 @@ describe('GeneratePage autocreate target & algorithm', () => {
 
   it('sends target_type "count" and algorithm "random" by default', async () => {
     const user = userEvent.setup()
-    render(
-      <MemoryRouter>
-        <GeneratePage />
-      </MemoryRouter>
-    )
+    await renderPage()
     await user.type(await screen.findByLabelText(/number of questions/i), '5')
     await user.click(screen.getByRole('button', { name: /autocreate paper/i }))
     await waitFor(() => expect(api.generate.select).toHaveBeenCalledTimes(1))
@@ -346,11 +333,7 @@ describe('GeneratePage autocreate target & algorithm', () => {
 
   it('sends target_type "marks" and algorithm "in-order" when chosen', async () => {
     const user = userEvent.setup()
-    render(
-      <MemoryRouter>
-        <GeneratePage />
-      </MemoryRouter>
-    )
+    await renderPage()
     await user.selectOptions(await screen.findByLabelText(/select by/i), 'marks')
     await user.click(screen.getByRole('radio', { name: /^in-order$/i }))
     await user.type(screen.getByLabelText(/target marks/i), '20')
@@ -365,11 +348,7 @@ describe('GeneratePage autocreate target & algorithm', () => {
   it('sends the Tags filter in the select payload', async () => {
     api.tags.list.mockResolvedValueOnce([{ id: 7, name: 'Challenging' }])
     const user = userEvent.setup()
-    render(
-      <MemoryRouter>
-        <GeneratePage />
-      </MemoryRouter>
-    )
+    await renderPage()
     await user.click(await screen.findByPlaceholderText(/filter by tag/i))
     await user.click(await screen.findByText('Challenging'))
     await user.type(screen.getByLabelText(/number of questions/i), '5')
@@ -380,7 +359,7 @@ describe('GeneratePage autocreate target & algorithm', () => {
   })
 })
 
-describe('GeneratePage Select All', () => {
+describe('Generate panel: Select All', () => {
   const itemB = { ...item, id: 2, question_number: 4 }
 
   beforeEach(() => {
@@ -389,14 +368,10 @@ describe('GeneratePage Select All', () => {
     api.generationConfig.get.mockResolvedValue(CONFIG)
   })
 
-  it('adds matching questions to the cart', async () => {
+  it('adds matching questions to the Selection', async () => {
     const user = userEvent.setup()
     api.questions.list.mockResolvedValue({ items: [item, itemB], total: 2 })
-    render(
-      <MemoryRouter>
-        <GeneratePage />
-      </MemoryRouter>
-    )
+    await renderPage()
     await user.click(await screen.findByRole('button', { name: /select all/i }))
     await waitFor(() => expect(screen.getByRole('heading', { name: /selection \(2\)/i })).toBeInTheDocument())
     expect(screen.getByText(/added 2 questions/i)).toBeInTheDocument()
@@ -405,32 +380,24 @@ describe('GeneratePage Select All', () => {
   it('warns when there are more matches than the limit', async () => {
     const user = userEvent.setup()
     api.questions.list.mockResolvedValue({ items: [item, itemB], total: 120 })
-    render(
-      <MemoryRouter>
-        <GeneratePage />
-      </MemoryRouter>
-    )
+    await renderPage()
     await user.click(await screen.findByRole('button', { name: /select all/i }))
     await waitFor(() => expect(screen.getByText(/select all limit/i)).toBeInTheDocument())
   })
 
-  it('excludes a locked (premium) item from the cart', async () => {
+  it('excludes a locked (premium) item from the Selection', async () => {
     const user = userEvent.setup()
     const lockedItem = { ...itemB, locked: true }
     api.questions.list.mockResolvedValue({ items: [item, lockedItem], total: 2 })
-    render(
-      <MemoryRouter>
-        <GeneratePage />
-      </MemoryRouter>
-    )
+    await renderPage()
     await user.click(await screen.findByRole('button', { name: /select all/i }))
-    // Only the unlocked item lands in the cart; the premium one is reported as skipped.
+    // Only the unlocked item lands in the Selection; the premium one is reported as skipped.
     await waitFor(() => expect(screen.getByRole('heading', { name: /selection \(1\)/i })).toBeInTheDocument())
     expect(screen.getByText(/1 premium skipped/i)).toBeInTheDocument()
   })
 })
 
-describe('GeneratePage premium generate guard', () => {
+describe('Generate panel: premium generate guard', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     authState.user = { id: 1, role: 'public' }
@@ -438,17 +405,13 @@ describe('GeneratePage premium generate guard', () => {
     api.generationConfig.get.mockResolvedValue(CONFIG)
   })
 
-  it('a locked question cannot be added to the cart (shows Subscribe, not Add)', async () => {
+  it('a locked question cannot be added to the Selection (shows Subscribe, not Add)', async () => {
     // isLocked is deterministic per item, so a locked question never exposes an
     // Add control — the belt-and-braces guard against generating with premium
-    // content. Select All also skips it, so a locked item cannot reach the cart.
+    // content. Select All also skips it, so a locked item cannot reach the Selection.
     const lockedItem = { ...item, locked: true }
     api.questions.list.mockResolvedValue({ items: [lockedItem], total: 1 })
-    render(
-      <MemoryRouter>
-        <GeneratePage />
-      </MemoryRouter>
-    )
+    await renderPage()
     expect(await screen.findByRole('link', { name: /subscribe/i })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /\+ add/i })).not.toBeInTheDocument()
   })
@@ -460,17 +423,13 @@ describe('GeneratePage premium generate guard', () => {
       paper_info: { ...item.paper_info, school_level_name: 'Primary' },
     }
     api.questions.list.mockResolvedValue({ items: [lockedItem], total: 1 })
-    render(
-      <MemoryRouter>
-        <GeneratePage />
-      </MemoryRouter>
-    )
+    await renderPage()
     const cta = await screen.findByRole('link', { name: /Primary premium/i })
     expect(cta).toHaveAttribute('href', '/subscribe?school_level=Primary')
   })
 
   it('maps a 403 from generate to the premium warning and shows no crash notice', async () => {
-    const user = await renderWithCartItem()
+    const user = await renderWithSelectedItem()
     await screen.findByRole('option', { name: 'Topical Worksheets' })
     // /generate/paper has no admin gate — a 403 there is always the premium block.
     api.generate.paper.mockRejectedValue({ status: 403, message: 'Premium content requires a premium subscription' })
@@ -481,7 +440,7 @@ describe('GeneratePage premium generate guard', () => {
   })
 })
 
-describe('GeneratePage generation settings popup', () => {
+describe('Generate panel: generation settings popup', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     authState.user = { id: 9, role: 'admin' }
@@ -489,25 +448,15 @@ describe('GeneratePage generation settings popup', () => {
     api.generationConfig.get.mockResolvedValue(CONFIG)
   })
 
-  function renderPage() {
-    const user = userEvent.setup()
-    render(
-      <MemoryRouter>
-        <GeneratePage />
-      </MemoryRouter>
-    )
-    return user
-  }
-
   it('is offered to admins only', async () => {
     authState.user = { id: 1, role: 'public' }
-    renderPage()
+    await renderPage()
     await screen.findByRole('option', { name: 'Topical Worksheets' })
     expect(screen.queryByRole('button', { name: /settings/i })).not.toBeInTheDocument()
   })
 
   it('opens with the cover titles and the saved presets', async () => {
-    const user = renderPage()
+    const user = await renderPage()
     await screen.findByRole('option', { name: 'Topical Worksheets' })
     await user.click(screen.getByRole('button', { name: /settings/i }))
     const dialog = screen.getByRole('dialog', { name: 'Generation settings' })
@@ -519,7 +468,7 @@ describe('GeneratePage generation settings popup', () => {
 
   it('saves the presets, closes, and the Generate form picks them up', async () => {
     api.generationConfig.update.mockImplementation(async body => ({ ...CONFIG, ...body }))
-    const user = renderPage()
+    const user = await renderPage()
     await screen.findByRole('option', { name: 'Topical Worksheets' })
     await user.click(screen.getByRole('button', { name: /settings/i }))
     const dialog = screen.getByRole('dialog', { name: 'Generation settings' })
@@ -539,7 +488,7 @@ describe('GeneratePage generation settings popup', () => {
     const added = [...CONFIG.titles, { id: 3, name: 'Exam Drill' }]
     api.coverTitles.create.mockResolvedValue({ id: 3, name: 'Exam Drill' })
     api.coverTitles.list.mockResolvedValue(added)
-    const user = renderPage()
+    const user = await renderPage()
     await screen.findByRole('option', { name: 'Topical Worksheets' })
     await user.click(screen.getByRole('button', { name: /settings/i }))
     await user.click(screen.getByRole('button', { name: /add cover title/i }))
@@ -558,11 +507,7 @@ describe('GeneratePage generation settings popup', () => {
     globalThis.URL.createObjectURL = vi.fn(() => 'blob:fake')
     globalThis.URL.revokeObjectURL = vi.fn()
     const user = userEvent.setup()
-    render(
-      <MemoryRouter>
-        <GeneratePage />
-      </MemoryRouter>
-    )
+    await renderPage()
     await user.click(await screen.findByRole('button', { name: /\+ add/i }))
     await screen.findByRole('option', { name: 'Topical Worksheets' })
     await user.click(screen.getByRole('checkbox', { name: /header: use preset/i }))
@@ -592,7 +537,7 @@ describe('GeneratePage generation settings popup', () => {
     api.coverTitles.delete.mockResolvedValue(null)
     api.coverTitles.list.mockResolvedValue([])
     api.generationConfig.get.mockResolvedValue({ ...CONFIG, titles: [CONFIG.titles[0]] })
-    const user = renderPage()
+    const user = await renderPage()
     await screen.findByRole('option', { name: 'Topical Worksheets' })
     await user.click(screen.getByRole('button', { name: /settings/i }))
     const dialog = screen.getByRole('dialog', { name: 'Generation settings' })
@@ -606,7 +551,7 @@ describe('GeneratePage generation settings popup', () => {
 
   it('cannot be closed while the presets are saving', async () => {
     api.generationConfig.update.mockReturnValue(new Promise(() => {}))
-    const user = renderPage()
+    const user = await renderPage()
     await screen.findByRole('option', { name: 'Topical Worksheets' })
     await user.click(screen.getByRole('button', { name: /settings/i }))
     const dialog = screen.getByRole('dialog', { name: 'Generation settings' })
@@ -618,7 +563,7 @@ describe('GeneratePage generation settings popup', () => {
 
   it('stays open and shows the error when saving fails', async () => {
     api.generationConfig.update.mockRejectedValue({ message: 'Admin access required.' })
-    const user = renderPage()
+    const user = await renderPage()
     await screen.findByRole('option', { name: 'Topical Worksheets' })
     await user.click(screen.getByRole('button', { name: /settings/i }))
     const dialog = screen.getByRole('dialog', { name: 'Generation settings' })
@@ -629,7 +574,7 @@ describe('GeneratePage generation settings popup', () => {
 
   it('asks before discarding unsaved preset edits', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
-    const user = renderPage()
+    const user = await renderPage()
     await screen.findByRole('option', { name: 'Topical Worksheets' })
     await user.click(screen.getByRole('button', { name: /settings/i }))
     const dialog = screen.getByRole('dialog', { name: 'Generation settings' })
@@ -648,12 +593,102 @@ describe('GeneratePage generation settings popup', () => {
 
   it('closes without asking when nothing was edited', async () => {
     const confirm = vi.spyOn(window, 'confirm')
-    const user = renderPage()
+    const user = await renderPage()
     await screen.findByRole('option', { name: 'Topical Worksheets' })
     await user.click(screen.getByRole('button', { name: /settings/i }))
     await user.click(screen.getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(confirm).not.toHaveBeenCalled()
     confirm.mockRestore()
+  })
+})
+
+describe('Question Bank generate panel toggle', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    authState.user = { id: 1, role: 'public' }
+    api.questions.list.mockResolvedValue({ items: [item], total: 1 })
+    api.generationConfig.get.mockResolvedValue(CONFIG)
+  })
+
+  it('shows signed-out visitors the plain Question Bank: no generate button, no + Add, no Select All', async () => {
+    authState.user = null
+    render(
+      <MemoryRouter>
+        <BrowsePage />
+      </MemoryRouter>
+    )
+    expect(await screen.findByText(/Raffles Institution/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /generate a paper/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /\+ add/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /select all/i })).not.toBeInTheDocument()
+    expect(api.generationConfig.get).not.toHaveBeenCalled()
+  })
+
+  it('starts closed, but questions can be added while browsing and the button counts them', async () => {
+    const user = await renderPage({ open: false })
+    const toggle = screen.getByRole('button', { name: /generate a paper/i })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('button', { name: /generate pdf/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /select all/i })).not.toBeInTheDocument()
+
+    await user.click(await screen.findByRole('button', { name: /\+ add/i }))
+    expect(screen.getByRole('button', { name: 'Generate a paper (1)' })).toBeInTheDocument()
+  })
+
+  it('opens to the panel and Select All, and closes again', async () => {
+    const user = await renderPage()
+    expect(screen.getByRole('button', { name: /generate a paper/i })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: /generate pdf/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /select all/i })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /close generate panel/i }))
+    expect(screen.queryByRole('button', { name: /generate pdf/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /select all/i })).not.toBeInTheDocument()
+  })
+
+  it('closes on Escape, like a drawer', async () => {
+    const user = await renderPage()
+    await user.keyboard('{Escape}')
+    expect(screen.getByRole('button', { name: /generate a paper/i })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('button', { name: /generate pdf/i })).not.toBeInTheDocument()
+  })
+
+  it('keeps cover fields typed into the panel when it is closed and reopened', async () => {
+    const user = await renderPage()
+    await user.type(await screen.findByPlaceholderText('eg) subtitle 1'), 'Term 3')
+    const toggle = screen.getByRole('button', { name: /generate a paper/i })
+    await user.click(toggle)
+    await user.click(toggle)
+    expect(screen.getByPlaceholderText('eg) subtitle 1')).toHaveValue('Term 3')
+  })
+
+  it('keeps the Selection after leaving the page and coming back', async () => {
+    const user = await renderPage({ open: false })
+    await user.click(await screen.findByRole('button', { name: /\+ add/i }))
+    cleanup()
+
+    await renderPage()
+    expect(screen.getByRole('button', { name: 'Generate a paper (1)' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Selection (1)' })).toBeInTheDocument()
+  })
+})
+
+describe('Question Bank generate panel and question detail', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    authState.user = { id: 1, role: 'public' }
+    api.questions.list.mockResolvedValue({ items: [item], total: 1 })
+    api.generationConfig.get.mockResolvedValue(CONFIG)
+  })
+
+  it('Escape in an open question detail closes the detail, not the panel', async () => {
+    api.questions.get.mockResolvedValue({ ...item, question_pages: [], answer_pages: [], tags: [], parts: [] })
+    const user = await renderPage()
+    await user.click(screen.getByRole('button', { name: 'No preview' }))
+    expect(await screen.findByRole('dialog', { name: 'Question detail' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog', { name: 'Question detail' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /generate a paper/i })).toHaveAttribute('aria-expanded', 'true')
   })
 })

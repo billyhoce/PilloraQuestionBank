@@ -119,7 +119,7 @@ Failures land on `/login` with a message:
 |---|---|
 | `/` (Browse), `/about` | Anyone, signed in or not |
 | `/login`, `/register` | Signed-out users; signed-in users are redirected to `/` |
-| `/generate`, `/subscribe` | Signed-in users; others go to `/login` |
+| `/subscribe` | Signed-in users; others go to `/login` |
 | `/admin/*` | Admins; others go to `/login` (then `/` if signed in) |
 
 - After sign-in every role lands on `/`.

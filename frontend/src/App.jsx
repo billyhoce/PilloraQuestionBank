@@ -5,7 +5,6 @@ import ProtectedRoute from './components/ProtectedRoute'
 import AppShell from './components/AppShell'
 import AboutPage from './pages/AboutPage'
 import BrowsePage from './pages/BrowsePage'
-import GeneratePage from './pages/GeneratePage'
 import SubscribePage from './pages/SubscribePage'
 import LoginPage from './pages/LoginPage'
 import RegisterPage from './pages/RegisterPage'
@@ -36,7 +35,6 @@ export default function App() {
                 {/* Public, like `/` — the About page is outward-facing copy. */}
                 <Route path="/about" element={<AboutPage />} />
                 <Route element={<ProtectedRoute />}>
-                  <Route path="/generate" element={<GeneratePage />} />
                   <Route path="/subscribe" element={<SubscribePage />} />
                 </Route>
                 <Route element={<ProtectedRoute requiredRole="admin" />}>

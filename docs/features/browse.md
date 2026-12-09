@@ -1,8 +1,9 @@
 # Browse & Filter
 
 The public question bank at `/`: anyone (signed in or not) filters and searches questions, sees their
-metadata, and opens a detail view. Premium papers' images are shown only to entitled viewers. The
-Generate page reuses the same filters and result cards ([paper-generation.md](./paper-generation.md)).
+metadata, and opens a detail view. Premium papers' images are shown only to entitled viewers.
+Signed-in users also build papers from the same page and filters, through the **Generate a paper**
+panel ([paper-generation.md](./paper-generation.md)); signed-out visitors see only the bank.
 
 **Code:** `app/routes/questions.py`, `app/services/question_query.py`,
 `app/services/question_serialization.py`, `app/services/premium.py`,

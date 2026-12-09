@@ -132,6 +132,10 @@ absorbs the bare one.
 See [features/generation-config.md](./features/generation-config.md) and
 [features/paper-generation.md](./features/paper-generation.md).
 
+**Selection** — The questions a signed-in user has picked for their next generated paper, by hand,
+with Select All or with Autocreate. Lasts for the browser tab's session.
+_Avoid_: Cart
+
 **Generation preset** — An admin-saved default for a generated paper's cover body, header, additional
 instructions or footer. Every non-admin paper prints the presets; an admin's paper uses each one
 unless overridden.

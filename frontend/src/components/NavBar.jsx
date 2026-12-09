@@ -7,7 +7,6 @@ import { useUploadQueue } from '../features/import/uploadQueueContext'
 
 const baseLinks = [
   { to: '/', label: 'Question Bank' },
-  { to: '/generate', label: 'Generate Paper' },
   { to: '/about', label: 'About' },
 ]
 
