@@ -1,4 +1,6 @@
-.claude
+# Commit shared agent skills; keep other local Claude state out
+.claude/*
+!.claude/skills/
 
 .env
 .vscode/

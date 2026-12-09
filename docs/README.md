@@ -54,4 +54,5 @@ flowchart LR
 | [adr/0003-ingest-queue-storage-retention.md](./adr/0003-ingest-queue-storage-retention.md) | Postgres queue, direct-to-S3 upload, keep jobs until settled |
 | [adr/0004-scored-pending-matching.md](./adr/0004-scored-pending-matching.md) | Score pending question/answer pairs; review a linked pair as one |
 
-`agents/` configures the engineering skills (issue tracker, triage labels, domain docs).
+`agents/` configures the engineering skills (issue tracker, triage labels, domain docs); the skills
+themselves are vendored in `.claude/skills/` (see its README).
